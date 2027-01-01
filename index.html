@@ -1261,6 +1261,15 @@
       grid[11][4] = { side: "white", type: "M" };
       grid[11][11] = { side: "white", type: "M" };
 
+      // 16 White Walls positioned along the left and right sides (8 left, 8 right)
+      const sideWallCoords = [
+        [10, 0], [10, 1], [11, 0], [11, 1], [12, 0], [12, 1], [13, 0], [13, 1],
+        [10, 14], [10, 15], [11, 14], [11, 15], [12, 14], [12, 15], [13, 14], [13, 15]
+      ];
+      for (const [wr, wc] of sideWallCoords) {
+        grid[wr][wc] = { side: "white", type: "M" };
+      }
+
       if (mode === "symmetrical") {
         for (let i = 0; i < layout4x16.length; i++) {
           const mirrorRow = 3 - i;
