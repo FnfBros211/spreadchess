@@ -634,7 +634,7 @@
   <header>
     <div>
       <h1>16×16 Chess: Stockfish &amp; Torch Engines</h1>
-      <div id="modeSubtitle" class="subtitle">Twin Trees on <strong>i14 &amp; h14</strong> · Roots (<strong>O</strong>) &amp; Branches (<strong>L</strong>) summonable adjacent · Cannons (<strong>C</strong>) on <strong>a2 &amp; p2</strong> · Engineers (<strong>G</strong>) on <strong>d3 &amp; m3</strong> · Nuke (<strong>U</strong>) on <strong>a/p</strong> promo · First turn: <strong>3 moves each</strong> · Then: <strong>1 move/turn each</strong>.</div>
+      <div id="modeSubtitle" class="subtitle">Twin Trees on <strong>i14 &amp; h14</strong> · Tree captures leave a <strong>Flower (F, knight)</strong> · Roots (<strong>O</strong>) &amp; Branches (<strong>L</strong>) summonable adjacent · Nuke (<strong>U</strong>) on <strong>a/p</strong> promo · First turn: <strong>3 moves each</strong> · Then: <strong>1 move/turn each</strong>.</div>
     </div>
   </header>
 
@@ -746,7 +746,8 @@
       M: 280,
       T: 520,
       O: 340,
-      L: 340
+      L: 340,
+      F: 330
     };
 
     const PIECE_LABELS = {
@@ -766,9 +767,10 @@
       P: "Pawn",
       W: "Nitwit (Fwd 1, No Cap/Promo)",
       M: "Wall (Ortho 1, Uncapturable)",
-      T: "Tree (King + Replicates / Root & Branch)",
+      T: "Tree (King + Replicates / Root & Branch / Flower on Capture)",
       O: "Root (Ortho ≤6, Same Color)",
-      L: "Branch (Diag ≤6, Same Color)"
+      L: "Branch (Diag ≤6, Same Color)",
+      F: "Flower (Knight)"
     };
 
     const FILES = "abcdefghijklmnop";
@@ -860,6 +862,21 @@
     }
 
     function pieceSvgMarkup(side, type) {
+      if (type === "F") {
+        return `
+          <svg class="piece-svg" viewBox="0 0 64 64" aria-hidden="true">
+            <path d="M32 34 L32 56 M32 46 L22 41 M32 43 L42 38"
+              stroke="#274e24" stroke-width="3.4" stroke-linecap="round"/>
+            <circle cx="32" cy="14" r="7.5" fill="#f59e0b" stroke="#78350f" stroke-width="2.2"/>
+            <circle cx="46.2" cy="19.8" r="7.5" fill="#fbbf24" stroke="#78350f" stroke-width="2.2"/>
+            <circle cx="52" cy="34" r="7.5" fill="#f59e0b" stroke="#78350f" stroke-width="2.2"/>
+            <circle cx="17.8" cy="19.8" r="7.5" fill="#fbbf24" stroke="#78350f" stroke-width="2.2"/>
+            <circle cx="12" cy="34" r="7.5" fill="#f59e0b" stroke="#78350f" stroke-width="2.2"/>
+            <circle cx="32" cy="27" r="7.5" fill="#fde68a" stroke="#78350f" stroke-width="2.2"/>
+          </svg>
+        `;
+      }
+
       if (type === "T") {
         return `
           <svg class="piece-svg" viewBox="0 0 64 64" aria-hidden="true">
@@ -1142,7 +1159,7 @@
         ["white", "H"], ["white", "S"], ["white", "C"], ["white", "A"],
         ["white", "G"], ["white", "E"], ["white", "R"], ["white", "B"],
         ["white", "N"], ["white", "P"], ["white", "W"], ["white", "M"],
-        ["black", "T"], ["black", "O"], ["black", "L"]
+        ["black", "T"], ["black", "O"], ["black", "L"], ["black", "F"]
       ];
       legendEl.innerHTML = order
         .map(
@@ -1236,6 +1253,7 @@
               to: [nr, nc],
               capture: null,
               leaveClone: false,
+              leaveFlower: false,
               summonRoot: false,
               summonBranch: false,
               promoteTo: null
@@ -1247,6 +1265,7 @@
                 to: [nr, nc],
                 capture: target,
                 leaveClone: false,
+                leaveFlower: false,
                 summonRoot: false,
                 summonBranch: false,
                 promoteTo: null
@@ -1281,6 +1300,7 @@
                 to: [nr, nc],
                 capture: null,
                 leaveClone: false,
+                leaveFlower: false,
                 summonRoot: false,
                 summonBranch: false,
                 promoteTo: null
@@ -1293,6 +1313,7 @@
                 to: [nr, nc],
                 capture: target,
                 leaveClone: false,
+                leaveFlower: false,
                 summonRoot: false,
                 summonBranch: false,
                 promoteTo: null
@@ -1325,6 +1346,7 @@
                 to: [nr, nc],
                 capture: null,
                 leaveClone: false,
+                leaveFlower: false,
                 summonRoot: false,
                 summonBranch: false,
                 promoteTo: null
@@ -1337,6 +1359,7 @@
                 to: [nr, nc],
                 capture: target,
                 leaveClone: false,
+                leaveFlower: false,
                 summonRoot: false,
                 summonBranch: false,
                 promoteTo: null
@@ -1362,6 +1385,7 @@
             to: [nr, nc],
             capture: null,
             leaveClone,
+            leaveFlower: false,
             summonRoot: false,
             summonBranch: false,
             promoteTo: null
@@ -1372,6 +1396,7 @@
               to: [nr, nc],
               capture: null,
               leaveClone: false,
+              leaveFlower: false,
               summonRoot: true,
               summonBranch: false,
               promoteTo: null
@@ -1383,6 +1408,7 @@
               to: [nr, nc],
               capture: null,
               leaveClone: false,
+              leaveFlower: false,
               summonRoot: false,
               summonBranch: true,
               promoteTo: null
@@ -1393,7 +1419,8 @@
             from: [r, c],
             to: [nr, nc],
             capture: target,
-            leaveClone,
+            leaveClone: false,
+            leaveFlower: leaveClone,
             summonRoot: false,
             summonBranch: false,
             promoteTo: null
@@ -1446,6 +1473,7 @@
               to: [nr, nc],
               capture: null,
               leaveClone: false,
+              leaveFlower: false,
               summonRoot: false,
               summonBranch: false,
               promoteTo: null
@@ -1481,7 +1509,7 @@
       if (type === "O") return rootMoves(grid, r, c, side);
       if (type === "L") return branchMoves(grid, r, c, side);
       if (type === "B") return slideMoves(grid, r, c, side, diag);
-      if (type === "N") return stepMoves(grid, r, c, side, knightJumps, false, false, false);
+      if (type === "N" || type === "F") return stepMoves(grid, r, c, side, knightJumps, false, false, false);
       if (type === "S") {
         return [
           ...slideMoves(grid, r, c, side, diag),
@@ -1503,6 +1531,7 @@
               to: [r1, c],
               capture: null,
               leaveClone: false,
+              leaveFlower: false,
               summonRoot: false,
               summonBranch: false,
               promoteTo: null
@@ -1514,6 +1543,7 @@
                 to: [r2, c],
                 capture: null,
                 leaveClone: false,
+                leaveFlower: false,
                 summonRoot: false,
                 summonBranch: false,
                 promoteTo: null
@@ -1525,6 +1555,7 @@
               to: [r1, c],
               capture: vertTarget,
               leaveClone: false,
+              leaveFlower: false,
               summonRoot: false,
               summonBranch: false,
               promoteTo: null
@@ -1542,6 +1573,7 @@
               to: [r1, nc],
               capture: null,
               leaveClone: false,
+              leaveFlower: false,
               summonRoot: false,
               summonBranch: false,
               promoteTo: null
@@ -1552,6 +1584,7 @@
               to: [r1, nc],
               capture: diagTarget,
               leaveClone: false,
+              leaveFlower: false,
               summonRoot: false,
               summonBranch: false,
               promoteTo: null
@@ -1575,6 +1608,7 @@
             to: [nr, c],
             capture: null,
             leaveClone: false,
+            leaveFlower: false,
             summonRoot: false,
             summonBranch: false,
             promoteTo: null
@@ -1594,6 +1628,7 @@
             to: [r1, c],
             capture: null,
             leaveClone: false,
+            leaveFlower: false,
             summonRoot: false,
             summonBranch: false,
             promoteTo: null
@@ -1605,6 +1640,7 @@
               to: [r2, c],
               capture: null,
               leaveClone: false,
+              leaveFlower: false,
               summonRoot: false,
               summonBranch: false,
               promoteTo: null
@@ -1620,6 +1656,7 @@
                 to: [r1, c + dc],
                 capture: target,
                 leaveClone: false,
+                leaveFlower: false,
                 summonRoot: false,
                 summonBranch: false,
                 promoteTo: null
@@ -1716,7 +1753,7 @@
           if (
             p &&
             p.side === attackerSide &&
-            (p.type === "N" || p.type === "S" || p.type === "U" || p.type === "Z" || p.type === "H")
+            (p.type === "N" || p.type === "F" || p.type === "S" || p.type === "U" || p.type === "Z" || p.type === "H")
           ) {
             return true;
           }
@@ -1815,7 +1852,9 @@
         return next;
       }
 
-      if (moving.type === "T" && move.leaveClone) {
+      if (moving.type === "T" && move.leaveFlower) {
+        next[fr][fc] = { side: moving.side, type: "F" };
+      } else if (moving.type === "T" && move.leaveClone) {
         next[fr][fc] = { side: moving.side, type: "T" };
       } else {
         next[fr][fc] = null;
@@ -1902,6 +1941,29 @@
       return gain[0];
     }
 
+    function hangingPiecePenalty(grid, side) {
+      const oppSide = side === "white" ? "black" : "white";
+      const oppMoves = getAllMoves(grid, oppSide);
+      let penalty = 0;
+
+      for (const om of oppMoves) {
+        if (!om.capture) continue;
+        const [tr, tc] = om.to;
+        const target = grid[tr]?.[tc];
+        if (!target || target.side !== side || target.type === "K" || target.type === "M") continue;
+        const tVal = PIECE_VALUES[target.type] || 100;
+        if (tVal < 200) continue;
+
+        const recapture = getAllMoves(grid, side).some(
+          m => m.to[0] === tr && m.to[1] === tc && seeMove(grid, m) >= 0
+        );
+        if (!recapture) {
+          penalty += tVal * 0.85;
+        }
+      }
+      return penalty;
+    }
+
     function countPieces(grid) {
       let w = 0;
       let b = 0;
@@ -1910,6 +1972,7 @@
       let treeCount = 0;
       let rootCount = 0;
       let branchCount = 0;
+      let flowerCount = 0;
       const treePositions = [];
 
       for (let r = 0; r < BOARD_SIZE; r++) {
@@ -1929,11 +1992,13 @@
               rootCount++;
             } else if (p.type === "L") {
               branchCount++;
+            } else if (p.type === "F") {
+              flowerCount++;
             }
           }
         }
       }
-      return { w, b, whiteKings, blackKings, treeCount, rootCount, branchCount, treePositions };
+      return { w, b, whiteKings, blackKings, treeCount, rootCount, branchCount, flowerCount, treePositions };
     }
 
     function minTreeDistance(r, c, treePositions) {
@@ -1971,7 +2036,7 @@
       const counts = countPieces(grid);
       if (mode === "trees") {
         if (counts.treeCount >= TREE_WIN_COUNT) return -99999;
-        if (counts.treeCount === 0 && counts.rootCount === 0 && counts.branchCount === 0) return 99999;
+        if (counts.treeCount === 0 && counts.rootCount === 0 && counts.branchCount === 0 && counts.flowerCount === 0) return 99999;
       }
       if (counts.whiteKings.length === 0) return -50000;
       if (counts.blackKings.length === 0) return 50000;
@@ -2043,7 +2108,7 @@
             } else if (p.type === "T") {
               const adjGuards = countAdjacentTrees(grid, r, c);
               bonus += 55 + Math.min(adjGuards, 3) * 85;
-            } else if (p.type === "O" || p.type === "L") {
+            } else if (p.type === "O" || p.type === "L" || p.type === "F") {
               bonus += 35;
             }
             score -= val + bonus;
@@ -2061,7 +2126,7 @@
       const counts = countPieces(grid);
       if (mode === "trees") {
         if (counts.treeCount >= TREE_WIN_COUNT) return -99999;
-        if (counts.treeCount === 0 && counts.rootCount === 0 && counts.branchCount === 0) return 99999;
+        if (counts.treeCount === 0 && counts.rootCount === 0 && counts.branchCount === 0 && counts.flowerCount === 0) return 99999;
       }
       if (counts.whiteKings.length === 0) return -50000;
       if (counts.blackKings.length === 0) return 50000;
@@ -2102,6 +2167,8 @@
               } else if (p.type === "O" || p.type === "L") {
                 const laneCount = p.type === "O" ? rootMoves(grid, r, c, "black").length : branchMoves(grid, r, c, "black").length;
                 forestExpansion += 95 + laneCount * 22;
+              } else if (p.type === "F") {
+                forestExpansion += 85;
               }
             }
           }
@@ -2137,7 +2204,7 @@
     }
 
     function moveKey(m) {
-      return `${m.from[0]},${m.from[1]}->${m.to[0]},${m.to[1]}:${m.leaveClone ? 1 : 0}:${m.summonRoot ? 1 : 0}:${m.summonBranch ? 1 : 0}:${m.promoteTo || ""}`;
+      return `${m.from[0]},${m.from[1]}->${m.to[0]},${m.to[1]}:${m.leaveClone ? 1 : 0}:${m.leaveFlower ? 1 : 0}:${m.summonRoot ? 1 : 0}:${m.summonBranch ? 1 : 0}:${m.promoteTo || ""}`;
     }
 
     function orderMoves(grid, moves, side, currentPly = ply) {
@@ -2186,7 +2253,9 @@
             }
           }
 
-          if (mover?.type === "T" && m.leaveClone) {
+          if (mover?.type === "T" && m.leaveFlower) {
+            prio += 310;
+          } else if (mover?.type === "T" && m.leaveClone) {
             prio += 260;
           }
           if (mover?.type === "T" && (m.summonRoot || m.summonBranch)) {
@@ -2332,14 +2401,27 @@
         engine.width
       );
 
+      const seeVal = seeMove(grid, move);
+      const moverBefore = grid[move.from[0]][move.from[1]];
+      if (moverBefore && moverBefore.type !== "M" && seeVal < -40) {
+        const tacticalLoss = Math.abs(seeVal) * 1.4;
+        val += side === "white" ? -tacticalLoss : tacticalLoss;
+      }
+
+      const hangingPenalty = hangingPiecePenalty(nextGrid, side);
+      if (hangingPenalty > 0) {
+        val += side === "white" ? -hangingPenalty : hangingPenalty;
+      }
+
       const repPenalty = getRepeatedPiecePenalty(move, side, ply);
       if (repPenalty > 0) {
         val += side === "white" ? -repPenalty : repPenalty;
       }
 
-      const moverBefore = grid[move.from[0]][move.from[1]];
       if (side === "black" && gameMode === "trees" && moverBefore?.type === "T") {
-        if (move.leaveClone) {
+        if (move.leaveFlower) {
+          val -= 175;
+        } else if (move.leaveClone) {
           const guardsOnNewSq = countAdjacentTrees(nextGrid, move.to[0], move.to[1]);
           val -= 140 + guardsOnNewSq * 65;
         } else if (move.summonRoot || move.summonBranch) {
@@ -2363,6 +2445,7 @@
         moverBefore?.type === "P" ||
         moverBefore?.type === "G" ||
         Boolean(move.leaveClone) ||
+        Boolean(move.leaveFlower) ||
         Boolean(move.summonRoot) ||
         Boolean(move.summonBranch);
       if (!resetsClock && currentHalfmoveClock > 40) {
@@ -2408,11 +2491,13 @@
             ? "Summon Root (O)"
             : m.summonBranch
               ? "Summon Branch (L)"
-              : m.leaveClone
-                ? "Duplicate Tree (guarded)"
-                : m.capture
-                  ? `Capture ${m.capture.type}`
-                  : `${engine.name} line`;
+              : m.leaveFlower
+                ? `Capture ${m.capture.type} -> Flower (F)`
+                : m.leaveClone
+                  ? "Duplicate Tree (guarded)"
+                  : m.capture
+                    ? `Capture ${m.capture.type}`
+                    : `${engine.name} line`;
         return { move: m, san, reason, val };
       });
 
@@ -2588,16 +2673,23 @@
       const prevEval = analystEval(prevGrid);
       const nextEval = analystEval(nextGrid);
 
-      const moves = getLegalMoves(prevGrid, actorSide);
-      const ordered = orderMoves(prevGrid, [...moves], actorSide).slice(0, 32);
+      const legalMoves = getLegalMoves(prevGrid, actorSide);
+      const ordered = orderMoves(prevGrid, [...legalMoves], actorSide);
+      const pool = ordered.slice(0, 56);
+      const playedKey = moveKey(playedMove);
+      if (!pool.some(m => moveKey(m) === playedKey)) {
+        pool.push(playedMove);
+      }
+
       const tt = new Map();
       const nodeCounter = { count: 0 };
-      const analystEngine = { name: "Analyst", evalFn: g => analystEval(g, gameMode), width: 28 };
+      const analystEngine = { name: "Analyst", evalFn: g => analystEval(g, gameMode), width: 32 };
 
       const scoredList = [];
       let bestVal = isWhite ? -Infinity : Infinity;
+      let objectivePlayedVal = isWhite ? -Infinity : Infinity;
 
-      for (const m of ordered) {
+      for (const m of pool) {
         const val = scoreCandidateWithEngine({
           grid: prevGrid,
           side: actorSide,
@@ -2613,14 +2705,22 @@
           engine: analystEngine
         });
         scoredList.push({ move: m, val });
-        if (isWhite ? val > bestVal : val < bestVal) bestVal = val;
+        if (moveKey(m) === playedKey) {
+          objectivePlayedVal = val;
+        }
+        if (isWhite ? val > bestVal : val < bestVal) {
+          bestVal = val;
+        }
       }
 
       scoredList.sort((a, b) => (isWhite ? b.val - a.val : a.val - b.val));
-      const rankIndex = scoredList.findIndex(item => moveKey(item.move) === moveKey(playedMove));
-      const matched = rankIndex >= 0 ? scoredList[rankIndex] : null;
-      const objectivePlayedVal = matched ? matched.val : nextEval;
-      if (bestVal === -Infinity || bestVal === Infinity) bestVal = objectivePlayedVal;
+      const rankIndex = scoredList.findIndex(item => moveKey(item.move) === playedKey);
+      if (objectivePlayedVal === -Infinity || objectivePlayedVal === Infinity) {
+        objectivePlayedVal = nextEval;
+      }
+      if (bestVal === -Infinity || bestVal === Infinity) {
+        bestVal = objectivePlayedVal;
+      }
 
       return {
         prevEval,
@@ -2659,10 +2759,12 @@
       const isWhite = actorSide === "white";
       const { prevEval, nextEval, bestVal, objectivePlayedVal, scoredCandidates, rankIndex } = analystResult;
 
-      const loss = Math.max(0, isWhite ? bestVal - objectivePlayedVal : objectivePlayedVal - bestVal);
-      const swingFromPrev = isWhite ? nextEval - prevEval : prevEval - nextEval;
+      const rawLoss = isWhite ? bestVal - objectivePlayedVal : objectivePlayedVal - bestVal;
       const seeVal = seeMove(prevGrid, move);
+      const hungMaterial = actorBefore.type !== "M" && seeVal < -60 ? Math.abs(seeVal) * 0.9 : 0;
+      const loss = Math.max(0, rawLoss + hungMaterial);
 
+      const swingFromPrev = isWhite ? nextEval - prevEval : prevEval - nextEval;
       const isSacrifice =
         actorBefore.type !== "K" &&
         actorBefore.type !== "P" &&
@@ -2677,29 +2779,30 @@
       if (isSacrifice && laterBetterOff && !consecutiveBrilliant) {
         return { symbol: "!!", cls: "brilliant", label: "Brilliant", isBrilliant: true, isRethinking };
       }
-      if (loss > 420) {
+      if (loss > 380 || hungMaterial >= 350) {
         return { symbol: "??", cls: "blunder", label: "Blunder", isBrilliant: false, isRethinking };
       }
-      if (loss > 210) {
+      if (loss > 180 || hungMaterial >= 160) {
         return { symbol: "?", cls: "mistake", label: "Mistake", isBrilliant: false, isRethinking };
       }
-      if (loss > 95) {
+      if (loss > 85) {
         return { symbol: "?!", cls: "inaccuracy", label: "Inaccuracy", isBrilliant: false, isRethinking };
       }
 
       const secondBest = scoredCandidates.length > 1 ? scoredCandidates[1].val : null;
       const gapToSecond = secondBest !== null ? Math.max(0, isWhite ? bestVal - secondBest : secondBest - bestVal) : 0;
-      const isTopChoice = rankIndex === 0 || loss <= 12;
+      const safeMove = hungMaterial === 0 && seeVal >= -40;
+      const strictlyBestRank = rankIndex === 0 && loss <= 15;
 
-      if (isTopChoice && (gapToSecond >= 130 || swingFromPrev >= 150 || Boolean(move.promoteTo) || inCheck)) {
+      if (strictlyBestRank && safeMove && (gapToSecond >= 140 || swingFromPrev >= 160 || Boolean(move.promoteTo) || inCheck)) {
         return { symbol: "!", cls: "great", label: "Great", isBrilliant: false, isRethinking };
       }
 
-      if (isTopChoice && loss <= 20) {
+      if (strictlyBestRank && safeMove) {
         return { symbol: "★", cls: "best", label: "Best", isBrilliant: false, isRethinking };
       }
 
-      if (loss <= 55 || swingFromPrev >= 75) {
+      if (loss <= 45 && safeMove && swingFromPrev >= 35) {
         return { symbol: "👍︎", cls: "excellent", label: "Excellent", isBrilliant: false, isRethinking };
       }
 
@@ -2897,7 +3000,7 @@
       modeSubtitleEl.innerHTML =
         gameMode === "symmetrical"
           ? "Symmetrical 1v1 · White: <strong>Stockfish-JS</strong> vs. Black: <strong>Torch-JS</strong> · Nuke (<strong>U</strong>) on <strong>a/p</strong> promo · <strong>1 move/turn</strong> each."
-          : "Twin Trees on <strong>i14 &amp; h14</strong> · Roots (<strong>O</strong>) &amp; Branches (<strong>L</strong>) summonable adjacent · Cannons (<strong>C</strong>) on <strong>a2 &amp; p2</strong> · Engineers (<strong>G</strong>) on <strong>d3 &amp; m3</strong> · Nuke (<strong>U</strong>) on <strong>a/p</strong> promo · First turn: <strong>3 moves each</strong> · Then: <strong>1 move/turn each</strong>.";
+          : "Twin Trees on <strong>i14 &amp; h14</strong> · Tree captures leave a <strong>Flower (F, knight)</strong> · Roots (<strong>O</strong>) &amp; Branches (<strong>L</strong>) summonable adjacent · Nuke (<strong>U</strong>) on <strong>a/p</strong> promo · First turn: <strong>3 moves each</strong> · Then: <strong>1 move/turn each</strong>.";
 
       if (humanPlaysWhite) {
         sideToggleBtnEl.textContent = "White: You (Human)";
@@ -2926,9 +3029,9 @@
         else evalSummaryEl.textContent = "Balanced (1v1)";
       } else {
         const pctSpread = ((counts.treeCount / TOTAL_SQUARES) * 100).toFixed(1);
-        if (pawns > 2.5) evalSummaryEl.textContent = `White better (${counts.treeCount}T / ${counts.rootCount}O)`;
+        if (pawns > 2.5) evalSummaryEl.textContent = `White better (${counts.treeCount}T / ${counts.flowerCount}F)`;
         else if (pawns < -2.5) evalSummaryEl.textContent = `Trees better (${pctSpread}%)`;
-        else evalSummaryEl.textContent = `Balanced (${counts.treeCount}T / ${counts.rootCount}O)`;
+        else evalSummaryEl.textContent = `Balanced (${counts.treeCount}T / ${counts.flowerCount}F)`;
       }
     }
 
@@ -3175,7 +3278,9 @@
         return;
       }
 
-      if (move.leaveClone) {
+      if (move.leaveFlower) {
+        pieceLayerEl.appendChild(createToken("black", "F", fr, fc));
+      } else if (move.leaveClone) {
         pieceLayerEl.appendChild(createToken("black", "T", fr, fc));
       }
 
@@ -3242,7 +3347,7 @@
       if (gameMode === "symmetrical") {
         statusMetaEl.textContent = `Ply: ${ply} · 50-Move: ${halfmoveClock}/${FIFTY_MOVE_HALFMOVES} · White (SF): ${counts.w} · Black (Torch): ${counts.b}`;
       } else {
-        statusMetaEl.textContent = `Ply: ${ply} · 50-Move: ${halfmoveClock}/${FIFTY_MOVE_HALFMOVES} · Trees: ${counts.treeCount} / ${TOTAL_SQUARES} · Roots: ${counts.rootCount} · Branches: ${counts.branchCount}`;
+        statusMetaEl.textContent = `Ply: ${ply} · 50-Move: ${halfmoveClock}/${FIFTY_MOVE_HALFMOVES} · Trees: ${counts.treeCount} / ${TOTAL_SQUARES} · Flowers: ${counts.flowerCount} · Roots: ${counts.rootCount} · Branches: ${counts.branchCount}`;
       }
       updateAnalysisBar(board, inCheck ? turn : null);
 
@@ -3251,8 +3356,8 @@
         gameOver = true;
         running = false;
         clearPremoves();
-      } else if (gameMode === "trees" && counts.treeCount === 0 && counts.rootCount === 0 && counts.branchCount === 0) {
-        statusTurnEl.textContent = "Game Over — All Trees and Roots eradicated!";
+      } else if (gameMode === "trees" && counts.treeCount === 0 && counts.rootCount === 0 && counts.branchCount === 0 && counts.flowerCount === 0) {
+        statusTurnEl.textContent = "Game Over — All Trees, Flowers, and Roots eradicated!";
         gameOver = true;
         running = false;
         clearPremoves();
@@ -3448,11 +3553,11 @@
       const sig = positionSignature(nextGrid, proj.nextTurn, proj.nextMovesRemaining, proj.nextFirstTurnDone);
       const repCount = (repetitionCounts.get(sig) || 0) + 1;
       const nextHalfmoveClock =
-        move.capture || Boolean(promoted) || actorBefore.type === "P" || actorBefore.type === "G" || move.leaveClone || move.summonRoot || move.summonBranch
+        move.capture || Boolean(promoted) || actorBefore.type === "P" || actorBefore.type === "G" || move.leaveClone || move.leaveFlower || move.summonRoot || move.summonBranch
           ? 0
           : halfmoveClock + 1;
       const countsAfter = countPieces(nextGrid);
-      const isEradicationWin = gameMode === "trees" && countsAfter.treeCount === 0 && countsAfter.rootCount === 0 && countsAfter.branchCount === 0;
+      const isEradicationWin = gameMode === "trees" && countsAfter.treeCount === 0 && countsAfter.rootCount === 0 && countsAfter.branchCount === 0 && countsAfter.flowerCount === 0;
       const treeWinReached = gameMode === "trees" && countsAfter.treeCount >= TREE_WIN_COUNT;
       const boardFullOrCleared = gameMode === "trees" && (treeWinReached || isEradicationWin || isMate);
       const isDraw = !boardFullOrCleared && (repCount >= 3 || nextHalfmoveClock >= FIFTY_MOVE_HALFMOVES);
@@ -3691,7 +3796,7 @@
       if (gameMode === "symmetrical") {
         appendLog("Board reset in Symmetrical 1v1 mode · Stockfish-JS (White) vs. Torch-JS (Black) · 1 move/turn each.");
       } else {
-        appendLog("Board reset. Twin Trees on i14 & h14 · First turn: 3 moves each · Then: 1 move/turn each.");
+        appendLog("Board reset. Twin Trees on i14 & h14 · Captures leave a Flower (F, knight) · First turn: 3 moves each · Then: 1 move/turn each.");
       }
       render();
     }
