@@ -1,2 +1,0 @@
-# spreadchess
-spread.
