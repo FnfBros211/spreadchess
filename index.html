@@ -634,7 +634,7 @@
   <header>
     <div>
       <h1>16×16 Chess: Stockfish &amp; Torch Engines</h1>
-      <div id="modeSubtitle" class="subtitle">Twin Trees on <strong>i14 &amp; h14</strong> · Tree captures leave a <strong>Flower (F, knight)</strong> · Roots (<strong>O</strong>) &amp; Branches (<strong>L</strong>) summonable adjacent · Nuke (<strong>U</strong>) on <strong>a/p</strong> promo · First turn: <strong>3 moves each</strong> · Then: <strong>1 move/turn each</strong>.</div>
+      <div id="modeSubtitle" class="subtitle">Twin Trees on <strong>i14 &amp; h14</strong> · Every 3rd Tree move: capture or summon <strong>O/L</strong> · Captures leave a <strong>Flower (F, knight)</strong> · Nuke (<strong>U</strong>) on <strong>a/p</strong> promo · First turn: <strong>3 moves each</strong> · Then: <strong>1 move/turn each</strong>.</div>
     </div>
   </header>
 
@@ -1201,6 +1201,10 @@
       return firstTurnDoneState[side] ? 1 : 3;
     }
 
+    function isThirdTreeMove(mode = gameMode, currentTreeMoveCount = treeMoveCounter) {
+      return mode === "trees" && (currentTreeMoveCount + 1) % 3 === 0;
+    }
+
     function createInitialBoard(mode = "trees") {
       const grid = Array.from({ length: BOARD_SIZE }, () =>
         Array(BOARD_SIZE).fill(null)
@@ -1441,7 +1445,7 @@
       return [baseMove];
     }
 
-    function getPseudoLegalMoves(grid, r, c) {
+    function getPseudoLegalMoves(grid, r, c, currentTreeMoveCount = treeMoveCounter, mode = gameMode) {
       const piece = grid[r][c];
       if (!piece) return [];
       const { side, type } = piece;
@@ -1673,18 +1677,26 @@
       }
 
       if (type === "T") {
-        return stepMoves(grid, r, c, side, all8, true, true, true);
+        const allTreeMoves = stepMoves(grid, r, c, side, all8, true, true, true);
+        if (!isThirdTreeMove(mode, currentTreeMoveCount)) {
+          return allTreeMoves;
+        }
+        const captures = allTreeMoves.filter(m => Boolean(m.capture));
+        if (captures.length > 0) {
+          return captures;
+        }
+        return allTreeMoves.filter(m => m.summonRoot || m.summonBranch);
       }
 
       return [];
     }
 
-    function getAllMoves(grid, side) {
+    function getAllMoves(grid, side, currentTreeMoveCount = treeMoveCounter, mode = gameMode) {
       const all = [];
       for (let r = 0; r < BOARD_SIZE; r++) {
         for (let c = 0; c < BOARD_SIZE; c++) {
           if (grid[r][c] && grid[r][c].side === side) {
-            all.push(...getPseudoLegalMoves(grid, r, c));
+            all.push(...getPseudoLegalMoves(grid, r, c, currentTreeMoveCount, mode));
           }
         }
       }
@@ -1824,8 +1836,8 @@
       return false;
     }
 
-    function getLegalMoves(grid, side) {
-      const pseudo = getAllMoves(grid, side);
+    function getLegalMoves(grid, side, currentTreeMoveCount = treeMoveCounter, mode = gameMode) {
+      const pseudo = getAllMoves(grid, side, currentTreeMoveCount, mode);
       if (!hasKing(grid, side)) return pseudo;
       return pseudo.filter(m => !isKingInCheck(applyMove(grid, m), side));
     }
@@ -1888,7 +1900,7 @@
       return guards;
     }
 
-    function seeMove(grid, move) {
+    function seeMove(grid, move, currentTreeMoveCount = treeMoveCounter) {
       const [fr, fc] = move.from;
       const [tr, tc] = move.to;
       const mover = grid[fr][fc];
@@ -1906,11 +1918,12 @@
 
       const sim = applyMove(grid, move);
       let sideToMove = mover.side === "white" ? "black" : "white";
+      const nextTreeMoves = mover.side === "black" && mover.type === "T" ? currentTreeMoveCount + 1 : currentTreeMoveCount;
       let currentTargetVal = PIECE_VALUES[sim[tr][tc]?.type || mover.type] || 100;
 
       while (true) {
         d++;
-        const oppMoves = getAllMoves(sim, sideToMove).filter(m => m.to[0] === tr && m.to[1] === tc);
+        const oppMoves = getAllMoves(sim, sideToMove, nextTreeMoves).filter(m => m.to[0] === tr && m.to[1] === tc);
         if (oppMoves.length === 0) break;
 
         oppMoves.sort((a, b) => {
@@ -1941,9 +1954,9 @@
       return gain[0];
     }
 
-    function hangingPiecePenalty(grid, side) {
+    function hangingPiecePenalty(grid, side, currentTreeMoveCount = treeMoveCounter) {
       const oppSide = side === "white" ? "black" : "white";
-      const oppMoves = getAllMoves(grid, oppSide);
+      const oppMoves = getAllMoves(grid, oppSide, currentTreeMoveCount);
       let penalty = 0;
 
       for (const om of oppMoves) {
@@ -1954,8 +1967,8 @@
         const tVal = PIECE_VALUES[target.type] || 100;
         if (tVal < 200) continue;
 
-        const recapture = getAllMoves(grid, side).some(
-          m => m.to[0] === tr && m.to[1] === tc && seeMove(grid, m) >= 0
+        const recapture = getAllMoves(grid, side, currentTreeMoveCount).some(
+          m => m.to[0] === tr && m.to[1] === tc && seeMove(grid, m, currentTreeMoveCount) >= 0
         );
         if (!recapture) {
           penalty += tVal * 0.85;
@@ -2032,7 +2045,7 @@
       return pen;
     }
 
-    function stockfishEval(grid, mode = gameMode, currentPly = ply) {
+    function stockfishEval(grid, mode = gameMode, currentPly = ply, currentTreeMoveCount = treeMoveCounter) {
       const counts = countPieces(grid);
       if (mode === "trees") {
         if (counts.treeCount >= TREE_WIN_COUNT) return -99999;
@@ -2116,13 +2129,13 @@
         }
       }
 
-      const wMob = getAllMoves(grid, "white").length;
-      const bMob = getAllMoves(grid, "black").length;
+      const wMob = getAllMoves(grid, "white", currentTreeMoveCount, mode).length;
+      const bMob = getAllMoves(grid, "black", currentTreeMoveCount, mode).length;
       score += (wMob - bMob) * 3.5;
       return score;
     }
 
-    function torchEval(grid, mode = gameMode) {
+    function torchEval(grid, mode = gameMode, currentTreeMoveCount = treeMoveCounter) {
       const counts = countPieces(grid);
       if (mode === "trees") {
         if (counts.treeCount >= TREE_WIN_COUNT) return -99999;
@@ -2175,8 +2188,8 @@
         }
       }
 
-      const wMoves = getAllMoves(grid, "white").length;
-      const bMoves = getAllMoves(grid, "black").length;
+      const wMoves = getAllMoves(grid, "white", currentTreeMoveCount, mode).length;
+      const bMoves = getAllMoves(grid, "black", currentTreeMoveCount, mode).length;
       const mobLayer = Math.tanh((wMoves - bMoves) / 45) * 240;
       const matLayer = (matWhite - matBlack) + Math.tanh((matWhite - matBlack) / 2500) * 180;
       const actLayer = Math.tanh((actWhite - actBlack) / 300) * 200;
@@ -2185,32 +2198,33 @@
       return matLayer + mobLayer + actLayer + nonLinearHead;
     }
 
-    function analystEval(grid, mode = gameMode) {
-      const sf = stockfishEval(grid, mode);
-      const th = torchEval(grid, mode);
+    function analystEval(grid, mode = gameMode, currentTreeMoveCount = treeMoveCounter) {
+      const sf = stockfishEval(grid, mode, ply, currentTreeMoveCount);
+      const th = torchEval(grid, mode, currentTreeMoveCount);
       if (Math.abs(sf) >= 45000 || Math.abs(th) >= 45000) return sf;
       return sf * 0.55 + th * 0.45;
     }
 
-    function getEngineForSide(side, mode = gameMode) {
+    function getEngineForSide(side, mode = gameMode, currentTreeMoveCount = treeMoveCounter) {
       if (mode === "symmetrical") {
         return side === "white"
-          ? { name: "Stockfish-JS", evalFn: g => stockfishEval(g, mode), maxDepth: 3, width: 32 }
-          : { name: "Torch-JS", evalFn: g => torchEval(g, mode), maxDepth: 3, width: 32 };
+          ? { name: "Stockfish-JS", evalFn: g => stockfishEval(g, mode, ply, currentTreeMoveCount), maxDepth: 3, width: 32 }
+          : { name: "Torch-JS", evalFn: g => torchEval(g, mode, currentTreeMoveCount), maxDepth: 3, width: 32 };
       }
       return side === "white"
-        ? { name: "Empirefish (SF)", evalFn: g => stockfishEval(g, mode), maxDepth: 3, width: 36 }
-        : { name: "Trees (Torch)", evalFn: g => torchEval(g, mode), maxDepth: 3, width: 36 };
+        ? { name: "Empirefish (SF)", evalFn: g => stockfishEval(g, mode, ply, currentTreeMoveCount), maxDepth: 3, width: 36 }
+        : { name: "Trees (Torch)", evalFn: g => torchEval(g, mode, currentTreeMoveCount), maxDepth: 3, width: 36 };
     }
 
     function moveKey(m) {
       return `${m.from[0]},${m.from[1]}->${m.to[0]},${m.to[1]}:${m.leaveClone ? 1 : 0}:${m.leaveFlower ? 1 : 0}:${m.summonRoot ? 1 : 0}:${m.summonBranch ? 1 : 0}:${m.promoteTo || ""}`;
     }
 
-    function orderMoves(grid, moves, side, currentPly = ply) {
+    function orderMoves(grid, moves, side, currentPly = ply, currentTreeMoveCount = treeMoveCounter) {
       const counts = countPieces(grid);
       const oppSide = side === "white" ? "black" : "white";
       const isOpening = currentPly < 24;
+      const thirdTree = side === "black" && isThirdTreeMove(gameMode, currentTreeMoveCount);
 
       return moves
         .map(m => {
@@ -2221,9 +2235,9 @@
 
           if (m.promoteTo) prio += (PIECE_VALUES[m.promoteTo] || 500) * 1.25;
           if (m.capture) {
-            const seeGain = seeMove(grid, m);
+            const seeGain = seeMove(grid, m, currentTreeMoveCount);
             const capVal = PIECE_VALUES[m.capture.type] || 100;
-            prio += seeGain * 10 + capVal * 4;
+            prio += seeGain * 10 + capVal * 4 + (thirdTree && mover?.type === "T" ? 450 : 0);
           }
 
           if (mover) {
@@ -2233,7 +2247,7 @@
               prio -= 260;
             }
 
-            const seeVal = seeMove(grid, m);
+            const seeVal = seeMove(grid, m, currentTreeMoveCount);
             if (!m.capture && seeVal < -50 && mover.type !== "M") {
               prio += seeVal * 6;
             }
@@ -2259,7 +2273,7 @@
             prio += 260;
           }
           if (mover?.type === "T" && (m.summonRoot || m.summonBranch)) {
-            prio += 280;
+            prio += thirdTree ? 380 : 280;
           }
           if (side === "white" && counts.treePositions.length > 0 && mover?.type !== "M") {
             prio += Math.max(0, 24 - minTreeDistance(tr, tc, counts.treePositions)) * 12;
@@ -2271,7 +2285,7 @@
         .map(item => item.move);
     }
 
-    function quiescence(grid, alpha, beta, maximizingWhite, qDepth, nodeCounter, evalFn) {
+    function quiescence(grid, alpha, beta, maximizingWhite, qDepth, nodeCounter, evalFn, currentTreeMoveCount = treeMoveCounter) {
       nodeCounter.count++;
       const standPat = evalFn(grid);
       if (qDepth <= 0) return standPat;
@@ -2280,13 +2294,13 @@
         if (standPat >= beta) return beta;
         if (standPat > alpha) alpha = standPat;
 
-        const caps = getLegalMoves(grid, "white")
-          .filter(m => Boolean(m.promoteTo) || (m.capture && seeMove(grid, m) >= -40))
-          .sort((a, b) => seeMove(grid, b) - seeMove(grid, a))
+        const caps = getLegalMoves(grid, "white", currentTreeMoveCount)
+          .filter(m => Boolean(m.promoteTo) || (m.capture && seeMove(grid, m, currentTreeMoveCount) >= -40))
+          .sort((a, b) => seeMove(grid, b, currentTreeMoveCount) - seeMove(grid, a, currentTreeMoveCount))
           .slice(0, 12);
 
         for (const m of caps) {
-          const score = quiescence(applyMove(grid, m), alpha, beta, false, qDepth - 1, nodeCounter, evalFn);
+          const score = quiescence(applyMove(grid, m), alpha, beta, false, qDepth - 1, nodeCounter, evalFn, currentTreeMoveCount);
           if (score >= beta) return beta;
           if (score > alpha) alpha = score;
         }
@@ -2295,13 +2309,14 @@
         if (standPat <= alpha) return alpha;
         if (standPat < beta) beta = standPat;
 
-        const caps = getLegalMoves(grid, "black")
-          .filter(m => Boolean(m.promoteTo) || (m.capture && seeMove(grid, m) >= -40))
-          .sort((a, b) => seeMove(grid, b) - seeMove(grid, a))
+        const caps = getLegalMoves(grid, "black", currentTreeMoveCount)
+          .filter(m => Boolean(m.promoteTo) || (m.capture && seeMove(grid, m, currentTreeMoveCount) >= -40))
+          .sort((a, b) => seeMove(grid, b, currentTreeMoveCount) - seeMove(grid, a, currentTreeMoveCount))
           .slice(0, 12);
 
         for (const m of caps) {
-          const score = quiescence(applyMove(grid, m), alpha, beta, true, qDepth - 1, nodeCounter, evalFn);
+          const nextTreeMoves = grid[m.from[0]]?.[m.from[1]]?.type === "T" ? currentTreeMoveCount + 1 : currentTreeMoveCount;
+          const score = quiescence(applyMove(grid, m), alpha, beta, true, qDepth - 1, nodeCounter, evalFn, nextTreeMoves);
           if (score <= alpha) return alpha;
           if (score < beta) beta = score;
         }
@@ -2309,7 +2324,7 @@
       }
     }
 
-    function alphaBeta(grid, depth, alpha, beta, maximizingWhite, tt, nodeCounter, evalFn, widthLimit, extBudget = 1) {
+    function alphaBeta(grid, depth, alpha, beta, maximizingWhite, tt, nodeCounter, evalFn, widthLimit, extBudget = 1, currentTreeMoveCount = treeMoveCounter) {
       nodeCounter.count++;
       const side = maximizingWhite ? "white" : "black";
       const inCheck = hasKing(grid, side) && isKingInCheck(grid, side);
@@ -2317,10 +2332,10 @@
       const nextExt = inCheck && extBudget > 0 ? extBudget - 1 : extBudget;
 
       if (effDepth <= 0) {
-        return quiescence(grid, alpha, beta, maximizingWhite, 2, nodeCounter, evalFn);
+        return quiescence(grid, alpha, beta, maximizingWhite, 2, nodeCounter, evalFn, currentTreeMoveCount);
       }
 
-      const ttKey = `${positionSignature(grid, side, 1)}|d${effDepth}|${evalFn.name || "e"}`;
+      const ttKey = `${positionSignature(grid, side, 1, sideFirstTurnCompleted, currentTreeMoveCount)}|d${effDepth}|${evalFn.name || "e"}`;
       const cached = tt.get(ttKey);
       if (cached !== undefined && cached.depth >= effDepth) {
         if (cached.flag === "EXACT") return cached.val;
@@ -2329,13 +2344,13 @@
         if (alpha >= beta) return cached.val;
       }
 
-      const moves = getLegalMoves(grid, side);
+      const moves = getLegalMoves(grid, side, currentTreeMoveCount);
       if (moves.length === 0) {
         if (inCheck) return maximizingWhite ? -45000 - effDepth * 100 : 45000 + effDepth * 100;
         return 0;
       }
 
-      const ordered = orderMoves(grid, moves, side).slice(0, widthLimit);
+      const ordered = orderMoves(grid, moves, side, ply, currentTreeMoveCount).slice(0, widthLimit);
       let resultEval;
       let flag = "EXACT";
       const origAlpha = alpha;
@@ -2344,7 +2359,7 @@
       if (maximizingWhite) {
         let maxEval = -Infinity;
         for (const m of ordered) {
-          const ev = alphaBeta(applyMove(grid, m), effDepth - 1, alpha, beta, false, tt, nodeCounter, evalFn, widthLimit, nextExt);
+          const ev = alphaBeta(applyMove(grid, m), effDepth - 1, alpha, beta, false, tt, nodeCounter, evalFn, widthLimit, nextExt, currentTreeMoveCount);
           if (ev > maxEval) maxEval = ev;
           if (ev > alpha) alpha = ev;
           if (beta <= alpha) {
@@ -2357,7 +2372,8 @@
       } else {
         let minEval = Infinity;
         for (const m of ordered) {
-          const ev = alphaBeta(applyMove(grid, m), effDepth - 1, alpha, beta, true, tt, nodeCounter, evalFn, widthLimit, nextExt);
+          const nextTreeMoves = grid[m.from[0]]?.[m.from[1]]?.type === "T" ? currentTreeMoveCount + 1 : currentTreeMoveCount;
+          const ev = alphaBeta(applyMove(grid, m), effDepth - 1, alpha, beta, true, tt, nodeCounter, evalFn, widthLimit, nextExt, nextTreeMoves);
           if (ev < minEval) minEval = ev;
           if (ev < beta) beta = ev;
           if (beta <= alpha) {
@@ -2385,6 +2401,7 @@
       nextTurn,
       nextMovesRemaining,
       nextFirstTurnDone,
+      nextTreeMoveCount,
       currentHalfmoveClock,
       engine
     }) {
@@ -2398,17 +2415,19 @@
         tt,
         nodeCounter,
         engine.evalFn,
-        engine.width
+        engine.width,
+        1,
+        nextTreeMoveCount
       );
 
-      const seeVal = seeMove(grid, move);
+      const seeVal = seeMove(grid, move, treeMoveCounter);
       const moverBefore = grid[move.from[0]][move.from[1]];
       if (moverBefore && moverBefore.type !== "M" && seeVal < -40) {
         const tacticalLoss = Math.abs(seeVal) * 1.4;
         val += side === "white" ? -tacticalLoss : tacticalLoss;
       }
 
-      const hangingPenalty = hangingPiecePenalty(nextGrid, side);
+      const hangingPenalty = hangingPiecePenalty(nextGrid, side, nextTreeMoveCount);
       if (hangingPenalty > 0) {
         val += side === "white" ? -hangingPenalty : hangingPenalty;
       }
@@ -2429,7 +2448,7 @@
         }
       }
 
-      const sig = positionSignature(nextGrid, nextTurn, nextMovesRemaining, nextFirstTurnDone);
+      const sig = positionSignature(nextGrid, nextTurn, nextMovesRemaining, nextFirstTurnDone, nextTreeMoveCount);
       const rep = currentRepMap.get(sig) || 0;
       if (side === "white") {
         if (rep >= 2) val -= 5500;
@@ -2457,16 +2476,18 @@
     }
 
     function computeMoveIdeasForCurrentState(grid, side, limit = 3) {
-      const moves = getLegalMoves(grid, side);
+      const moves = getLegalMoves(grid, side, treeMoveCounter);
       if (moves.length === 0) return [];
 
-      const engine = getEngineForSide(side, gameMode);
-      const ordered = orderMoves(grid, [...moves], side).slice(0, 18);
+      const engine = getEngineForSide(side, gameMode, treeMoveCounter);
+      const ordered = orderMoves(grid, [...moves], side, ply, treeMoveCounter).slice(0, 18);
       const tt = new Map();
       const nodeCounter = { count: 0 };
       const proj = computeProjectedNextTurn(side, movesRemainingInTurn, sideFirstTurnCompleted);
 
       const ranked = ordered.map(m => {
+        const moverBefore = grid[m.from[0]][m.from[1]];
+        const nextTreeMoves = moverBefore?.side === "black" && moverBefore?.type === "T" ? treeMoveCounter + 1 : treeMoveCounter;
         const nextGrid = applyMove(grid, m);
         const val = scoreCandidateWithEngine({
           grid,
@@ -2479,12 +2500,13 @@
           nextTurn: proj.nextTurn,
           nextMovesRemaining: proj.nextMovesRemaining,
           nextFirstTurnDone: proj.nextFirstTurnDone,
+          nextTreeMoveCount: nextTreeMoves,
           currentHalfmoveClock: halfmoveClock,
           engine
         });
         const promoted = m.promoteTo || null;
         const inCheck = isKingInCheck(nextGrid, side === "white" ? "black" : "white");
-        const san = formatAlgebraic(grid, m, grid[m.from[0]][m.from[1]], promoted, inCheck, false);
+        const san = formatAlgebraic(grid, m, moverBefore, promoted, inCheck, false);
         const reason = m.promoteTo
           ? `Promote -> ${m.promoteTo}`
           : m.summonRoot
@@ -2516,7 +2538,7 @@
 
       const ideas = computeMoveIdeasForCurrentState(board, turn, 3);
       const playableByClick = canHumanMoveWhite();
-      const eng = getEngineForSide(turn, gameMode);
+      const eng = getEngineForSide(turn, gameMode, treeMoveCounter);
       ctxEl.textContent = playableByClick ? `Click to play (${eng.name})` : `${eng.name} top lines`;
 
       if (ideas.length === 0) {
@@ -2558,9 +2580,9 @@
       return new Promise(resolve => {
         const startTime = performance.now();
         const isWhite = side === "white";
-        const engine = getEngineForSide(side, gameMode);
+        const engine = getEngineForSide(side, gameMode, treeMoveCounter);
 
-        const moves = getLegalMoves(grid, side);
+        const moves = getLegalMoves(grid, side, treeMoveCounter);
         if (moves.length === 0) {
           resolve({
             move: null,
@@ -2570,7 +2592,7 @@
           return;
         }
 
-        const ordered = orderMoves(grid, [...moves], side);
+        const ordered = orderMoves(grid, [...moves], side, ply, treeMoveCounter);
         const candidates = ordered.slice(0, isWhite ? 48 : 42);
 
         let bestMove = candidates[0];
@@ -2614,6 +2636,8 @@
             }
 
             const m = candidates[candIdx++];
+            const moverBefore = grid[m.from[0]][m.from[1]];
+            const nextTreeMoves = moverBefore?.side === "black" && moverBefore?.type === "T" ? treeMoveCounter + 1 : treeMoveCounter;
             const val = scoreCandidateWithEngine({
               grid,
               side,
@@ -2625,6 +2649,7 @@
               nextTurn,
               nextMovesRemaining,
               nextFirstTurnDone,
+              nextTreeMoveCount: nextTreeMoves,
               currentHalfmoveClock,
               engine
             });
@@ -2665,16 +2690,18 @@
       nextTurn,
       nextMovesRemaining,
       nextFirstTurnDone,
+      prevTreeMoveCount = treeMoveCounter,
+      nextTreeMoveCount = treeMoveCounter,
       currentHalfmoveClock,
       currentRepMap,
       searchDepth = 2
     }) {
       const isWhite = actorSide === "white";
-      const prevEval = analystEval(prevGrid);
-      const nextEval = analystEval(nextGrid);
+      const prevEval = analystEval(prevGrid, gameMode, prevTreeMoveCount);
+      const nextEval = analystEval(nextGrid, gameMode, nextTreeMoveCount);
 
-      const legalMoves = getLegalMoves(prevGrid, actorSide);
-      const ordered = orderMoves(prevGrid, [...legalMoves], actorSide);
+      const legalMoves = getLegalMoves(prevGrid, actorSide, prevTreeMoveCount);
+      const ordered = orderMoves(prevGrid, [...legalMoves], actorSide, ply, prevTreeMoveCount);
       const pool = ordered.slice(0, 56);
       const playedKey = moveKey(playedMove);
       if (!pool.some(m => moveKey(m) === playedKey)) {
@@ -2683,13 +2710,15 @@
 
       const tt = new Map();
       const nodeCounter = { count: 0 };
-      const analystEngine = { name: "Analyst", evalFn: g => analystEval(g, gameMode), width: 32 };
+      const analystEngine = { name: "Analyst", evalFn: g => analystEval(g, gameMode, nextTreeMoveCount), width: 32 };
 
       const scoredList = [];
       let bestVal = isWhite ? -Infinity : Infinity;
       let objectivePlayedVal = isWhite ? -Infinity : Infinity;
 
       for (const m of pool) {
+        const mover = prevGrid[m.from[0]][m.from[1]];
+        const mNextTreeMoves = mover?.side === "black" && mover?.type === "T" ? prevTreeMoveCount + 1 : prevTreeMoveCount;
         const val = scoreCandidateWithEngine({
           grid: prevGrid,
           side: actorSide,
@@ -2701,6 +2730,7 @@
           nextTurn,
           nextMovesRemaining,
           nextFirstTurnDone,
+          nextTreeMoveCount: mNextTreeMoves,
           currentHalfmoveClock,
           engine: analystEngine
         });
@@ -2738,6 +2768,7 @@
       move,
       prevGrid,
       nextGrid,
+      prevTreeMoveCount = treeMoveCounter,
       analystResult,
       inCheck,
       isMate,
@@ -2760,7 +2791,7 @@
       const { prevEval, nextEval, bestVal, objectivePlayedVal, scoredCandidates, rankIndex } = analystResult;
 
       const rawLoss = isWhite ? bestVal - objectivePlayedVal : objectivePlayedVal - bestVal;
-      const seeVal = seeMove(prevGrid, move);
+      const seeVal = seeMove(prevGrid, move, prevTreeMoveCount);
       const hungMaterial = actorBefore.type !== "M" && seeVal < -60 ? Math.abs(seeVal) * 0.9 : 0;
       const loss = Math.max(0, rawLoss + hungMaterial);
 
@@ -2857,7 +2888,7 @@
       return isMate ? `${san}#` : inCheck ? `${san}+` : san;
     }
 
-    function positionSignature(grid, nextTurn, nextMovesRemaining, firstTurnDoneState = sideFirstTurnCompleted) {
+    function positionSignature(grid, nextTurn, nextMovesRemaining, firstTurnDoneState = sideFirstTurnCompleted, currentTreeMoveCount = treeMoveCounter) {
       const rows = [];
       for (let r = 0; r < BOARD_SIZE; r++) {
         let rowStr = "";
@@ -2869,11 +2900,13 @@
         rows.push(rowStr);
       }
       const ft = `${firstTurnDoneState.white ? 1 : 0}${firstTurnDoneState.black ? 1 : 0}`;
-      return `${rows.join("/")} ${nextTurn === "white" ? "w" : "b"}:${nextMovesRemaining}:ft${ft}`;
+      const treeMod = gameMode === "trees" ? currentTreeMoveCount % 3 : 0;
+      return `${rows.join("/")} ${nextTurn === "white" ? "w" : "b"}:${nextMovesRemaining}:ft${ft}:tm${treeMod}`;
     }
 
     let gameMode = "trees";
     let sideFirstTurnCompleted = { white: false, black: false };
+    let treeMoveCounter = 0;
     let board = createInitialBoard(gameMode);
     let ply = 0;
     let turn = "white";
@@ -3000,7 +3033,7 @@
       modeSubtitleEl.innerHTML =
         gameMode === "symmetrical"
           ? "Symmetrical 1v1 · White: <strong>Stockfish-JS</strong> vs. Black: <strong>Torch-JS</strong> · Nuke (<strong>U</strong>) on <strong>a/p</strong> promo · <strong>1 move/turn</strong> each."
-          : "Twin Trees on <strong>i14 &amp; h14</strong> · Tree captures leave a <strong>Flower (F, knight)</strong> · Roots (<strong>O</strong>) &amp; Branches (<strong>L</strong>) summonable adjacent · Nuke (<strong>U</strong>) on <strong>a/p</strong> promo · First turn: <strong>3 moves each</strong> · Then: <strong>1 move/turn each</strong>.";
+          : "Twin Trees on <strong>i14 &amp; h14</strong> · Every 3rd Tree move: capture or summon <strong>O/L</strong> · Captures leave a <strong>Flower (F, knight)</strong> · Nuke (<strong>U</strong>) on <strong>a/p</strong> promo · First turn: <strong>3 moves each</strong> · Then: <strong>1 move/turn each</strong>.";
 
       if (humanPlaysWhite) {
         sideToggleBtnEl.textContent = "White: You (Human)";
@@ -3012,7 +3045,7 @@
     }
 
     function updateAnalysisBar(grid, inCheckSide = null) {
-      const raw = analystEval(grid, gameMode);
+      const raw = analystEval(grid, gameMode, treeMoveCounter);
       const pawns = Math.max(-20, Math.min(20, raw / 250));
       const sign = pawns >= 0 ? "+" : "";
       evalScoreEl.textContent = `${sign}${pawns.toFixed(1)}`;
@@ -3036,7 +3069,7 @@
     }
 
     function recordCurrentPosition() {
-      const sig = positionSignature(board, turn, movesRemainingInTurn, sideFirstTurnCompleted);
+      const sig = positionSignature(board, turn, movesRemainingInTurn, sideFirstTurnCompleted, treeMoveCounter);
       const nextCount = (repetitionCounts.get(sig) || 0) + 1;
       repetitionCounts.set(sig, nextCount);
       return nextCount;
@@ -3078,7 +3111,7 @@
 
         const cell = board[r][c];
         if (cell && cell.side === "white") {
-          const moves = getLegalMoves(board, "white").filter(m => m.from[0] === r && m.from[1] === c);
+          const moves = getLegalMoves(board, "white", treeMoveCounter).filter(m => m.from[0] === r && m.from[1] === c);
           if (moves.length > 0) {
             selectedSquare = [r, c];
             selectedLegalMoves = moves;
@@ -3123,7 +3156,7 @@
 
         const cell = simGrid[r][c];
         if (cell && cell.side === "white") {
-          const moves = getPseudoLegalMoves(simGrid, r, c).filter(m => {
+          const moves = getPseudoLegalMoves(simGrid, r, c, treeMoveCounter).filter(m => {
             const destCell = simGrid[m.to[0]][m.to[1]];
             return !destCell || destCell.side !== "white";
           });
@@ -3314,7 +3347,7 @@
         if (!moverNow || moverNow.side !== "white" || (destNow && destNow.side === "white")) {
           continue;
         }
-        const legal = getLegalMoves(board, "white");
+        const legal = getLegalMoves(board, "white", treeMoveCounter);
         const matched = legal.find(
           m =>
             m.from[0] === fr &&
@@ -3344,10 +3377,12 @@
       renderRatingBadge(lastMove, lastRating);
 
       const counts = countPieces(board);
+      const nextTreeNum = treeMoveCounter + 1;
+      const treePhaseTag = isThirdTreeMove(gameMode, treeMoveCounter) ? ` · Tree #${nextTreeNum}: Cap or O/L` : ` · Tree #${nextTreeNum}`;
       if (gameMode === "symmetrical") {
         statusMetaEl.textContent = `Ply: ${ply} · 50-Move: ${halfmoveClock}/${FIFTY_MOVE_HALFMOVES} · White (SF): ${counts.w} · Black (Torch): ${counts.b}`;
       } else {
-        statusMetaEl.textContent = `Ply: ${ply} · 50-Move: ${halfmoveClock}/${FIFTY_MOVE_HALFMOVES} · Trees: ${counts.treeCount} / ${TOTAL_SQUARES} · Flowers: ${counts.flowerCount} · Roots: ${counts.rootCount} · Branches: ${counts.branchCount}`;
+        statusMetaEl.textContent = `Ply: ${ply} · 50-Move: ${halfmoveClock}/${FIFTY_MOVE_HALFMOVES} · Trees: ${counts.treeCount} / ${TOTAL_SQUARES} · Flowers: ${counts.flowerCount} · Roots: ${counts.rootCount} · Branches: ${counts.branchCount}${treePhaseTag}`;
       }
       updateAnalysisBar(board, inCheck ? turn : null);
 
@@ -3415,6 +3450,8 @@
       nextTurn,
       nextMovesRemaining,
       nextFirstTurnDone,
+      prevTreeMoveCount,
+      nextTreeMoveCount,
       currentHalfmoveClock,
       repSnapshot,
       inCheck,
@@ -3440,6 +3477,8 @@
             nextTurn,
             nextMovesRemaining,
             nextFirstTurnDone,
+            prevTreeMoveCount,
+            nextTreeMoveCount,
             currentHalfmoveClock,
             currentRepMap: repSnapshot,
             searchDepth: pass.depth
@@ -3453,6 +3492,7 @@
             move,
             prevGrid,
             nextGrid,
+            prevTreeMoveCount,
             analystResult: updatedAnalyst,
             inCheck,
             isMate,
@@ -3535,6 +3575,12 @@
       const moveIndexInTurn = totalInTurn - movesRemainingInTurn + 1;
 
       const actorBefore = { ...board[move.from[0]][move.from[1]] };
+      const prevTreeMoveCount = treeMoveCounter;
+      const nextTreeMoveCount =
+        gameMode === "trees" && actorSide === "black" && actorBefore.type === "T"
+          ? prevTreeMoveCount + 1
+          : prevTreeMoveCount;
+
       const prevGrid = board;
       const nextGrid = applyMove(prevGrid, move);
       const promotedPiece = nextGrid[move.to[0]][move.to[1]];
@@ -3547,10 +3593,10 @@
 
       const opponentSide = actorSide === "white" ? "black" : "white";
       const inCheck = isKingInCheck(nextGrid, opponentSide);
-      const opponentHasMoves = getLegalMoves(nextGrid, opponentSide).length > 0;
+      const opponentHasMoves = getLegalMoves(nextGrid, opponentSide, nextTreeMoveCount).length > 0;
       const isMate = inCheck && !opponentHasMoves;
 
-      const sig = positionSignature(nextGrid, proj.nextTurn, proj.nextMovesRemaining, proj.nextFirstTurnDone);
+      const sig = positionSignature(nextGrid, proj.nextTurn, proj.nextMovesRemaining, proj.nextFirstTurnDone, nextTreeMoveCount);
       const repCount = (repetitionCounts.get(sig) || 0) + 1;
       const nextHalfmoveClock =
         move.capture || Boolean(promoted) || actorBefore.type === "P" || actorBefore.type === "G" || move.leaveClone || move.leaveFlower || move.summonRoot || move.summonBranch
@@ -3573,6 +3619,8 @@
         nextTurn: proj.nextTurn,
         nextMovesRemaining: proj.nextMovesRemaining,
         nextFirstTurnDone: proj.nextFirstTurnDone,
+        prevTreeMoveCount,
+        nextTreeMoveCount,
         currentHalfmoveClock: halfmoveClock,
         currentRepMap: repSnapshot,
         searchDepth: 1
@@ -3584,6 +3632,7 @@
         move,
         prevGrid,
         nextGrid,
+        prevTreeMoveCount,
         analystResult: initialAnalyst,
         inCheck,
         isMate,
@@ -3595,6 +3644,7 @@
 
       updatePieceMoveTracking(actorSide, move);
       board = nextGrid;
+      treeMoveCounter = nextTreeMoveCount;
       lastMove = move;
       ply++;
       halfmoveClock = nextHalfmoveClock;
@@ -3642,6 +3692,8 @@
           nextTurn: proj.nextTurn,
           nextMovesRemaining: proj.nextMovesRemaining,
           nextFirstTurnDone: proj.nextFirstTurnDone,
+          prevTreeMoveCount,
+          nextTreeMoveCount,
           currentHalfmoveClock: halfmoveClock,
           repSnapshot,
           inCheck,
@@ -3775,6 +3827,7 @@
       stopLoop();
       rethinkGeneration++;
       sideFirstTurnCompleted = { white: false, black: false };
+      treeMoveCounter = 0;
       board = createInitialBoard(gameMode);
       turn = "white";
       movesRemainingInTurn = getMovesPerTurnForSide("white", gameMode, sideFirstTurnCompleted);
@@ -3796,7 +3849,7 @@
       if (gameMode === "symmetrical") {
         appendLog("Board reset in Symmetrical 1v1 mode · Stockfish-JS (White) vs. Torch-JS (Black) · 1 move/turn each.");
       } else {
-        appendLog("Board reset. Twin Trees on i14 & h14 · Captures leave a Flower (F, knight) · First turn: 3 moves each · Then: 1 move/turn each.");
+        appendLog("Board reset. Twin Trees on i14 & h14 · Every 3rd Tree move: capture or summon O/L · Captures leave a Flower (F, knight) · First turn: 3 moves each · Then: 1 move/turn each.");
       }
       render();
     }
@@ -3824,7 +3877,7 @@
       if (turn === "white" && humanPlaysWhite) {
         ensureAudioContext();
         const ideas = computeMoveIdeasForCurrentState(board, "white", 1);
-        const best = ideas[0]?.move || getLegalMoves(board, "white")[0];
+        const best = ideas[0]?.move || getLegalMoves(board, "white", treeMoveCounter)[0];
         if (best) commitMove(best);
       } else {
         executeSingleSearchMove();
