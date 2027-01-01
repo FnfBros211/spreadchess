@@ -775,6 +775,40 @@
 
     const FILES = "abcdefghijklmnop";
 
+    const DIRS_ORTHO = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+    const DIRS_DIAG = [[-1, -1], [-1, 1], [1, -1], [1, 1]];
+    const DIRS_ALL8 = [...DIRS_ORTHO, ...DIRS_DIAG];
+    const JUMPS_KNIGHT = [
+      [-2, -1], [-2, 1], [-1, -2], [-1, 2],
+      [1, -2], [1, 2], [2, -1], [2, 1]
+    ];
+    const JUMPS_CAMEL = [
+      [-3, -1], [-3, 1], [-1, -3], [-1, 3],
+      [1, -3], [1, 3], [3, -1], [3, 1]
+    ];
+    const JUMPS_ZEBRA = [
+      [-3, -2], [-3, 2], [-2, -3], [-2, 3],
+      [2, -3], [2, 3], [3, -2], [3, 2]
+    ];
+    const JUMPS_CAMEL_DIAG = [...JUMPS_CAMEL, ...DIRS_DIAG];
+    const JUMPS_KNIGHT_CAMEL_ZEBRA = [...JUMPS_KNIGHT, ...JUMPS_CAMEL, ...JUMPS_ZEBRA];
+    const JUMPS_ALL8_KNIGHT = [...DIRS_ALL8, ...JUMPS_KNIGHT];
+    const JUMPS_ORTHO_KNIGHT = [...DIRS_ORTHO, ...JUMPS_KNIGHT];
+    const JUMPS_DIAG_KNIGHT = [...DIRS_DIAG, ...JUMPS_KNIGHT];
+
+    const evalCache = new Map();
+    const moveIdeasCache = new Map();
+
+    function getCachedEval(key, computeFn) {
+      const hit = evalCache.get(key);
+      if (hit !== undefined) return hit;
+      const val = computeFn();
+      if (evalCache.size > 80000) evalCache.clear();
+      evalCache.set(key, val);
+      return val;
+    }
+
+
     let audioCtx = null;
     let soundEnabled = true;
 
@@ -1286,10 +1320,10 @@
 
     function rootMoves(grid, r, c, side) {
       const moves = [];
-      const ortho = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+      
       const startColor = (r + c) % 2;
 
-      for (const [dr, dc] of ortho) {
+      for (const [dr, dc] of DIRS_ORTHO) {
         for (let step = 1; step <= ROOT_MAX_RANGE; step++) {
           const nr = r + dr * step;
           const nc = c + dc * step;
@@ -1332,10 +1366,10 @@
 
     function branchMoves(grid, r, c, side) {
       const moves = [];
-      const diag = [[-1, -1], [-1, 1], [1, -1], [1, 1]];
+      
       const startColor = (r + c) % 2;
 
-      for (const [dr, dc] of diag) {
+      for (const [dr, dc] of DIRS_DIAG) {
         for (let step = 1; step <= BRANCH_MAX_RANGE; step++) {
           const nr = r + dr * step;
           const nc = c + dc * step;
@@ -1450,25 +1484,16 @@
       if (!piece) return [];
       const { side, type } = piece;
 
-      const ortho = [[-1, 0], [1, 0], [0, -1], [0, 1]];
-      const diag = [[-1, -1], [-1, 1], [1, -1], [1, 1]];
-      const all8 = [...ortho, ...diag];
-      const knightJumps = [
-        [-2, -1], [-2, 1], [-1, -2], [-1, 2],
-        [1, -2], [1, 2], [2, -1], [2, 1]
-      ];
-      const camelJumps = [
-        [-3, -1], [-3, 1], [-1, -3], [-1, 3],
-        [1, -3], [1, 3], [3, -1], [3, 1]
-      ];
-      const zebraJumps = [
-        [-3, -2], [-3, 2], [-2, -3], [-2, 3],
-        [2, -3], [2, 3], [3, -2], [3, 2]
-      ];
+      
+      
+      
+      
+      
+      
 
       if (type === "M") {
         const moves = [];
-        for (const [dr, dc] of ortho) {
+        for (const [dr, dc] of DIRS_ORTHO) {
           const nr = r + dr;
           const nc = c + dc;
           if (inBounds(nr, nc) && grid[nr][nc] === null) {
@@ -1487,37 +1512,37 @@
         return moves;
       }
 
-      if (type === "K" || type === "E") return stepMoves(grid, r, c, side, all8, false, false, false);
-      if (type === "A") return stepMoves(grid, r, c, side, camelJumps, false, false, false);
-      if (type === "C") return stepMoves(grid, r, c, side, [...camelJumps, ...diag], false, false, false);
+      if (type === "K" || type === "E") return stepMoves(grid, r, c, side, DIRS_ALL8, false, false, false);
+      if (type === "A") return stepMoves(grid, r, c, side, JUMPS_CAMEL, false, false, false);
+      if (type === "C") return stepMoves(grid, r, c, side, JUMPS_CAMEL_DIAG, false, false, false);
       if (type === "U") {
         return [
-          ...slideMoves(grid, r, c, side, all8),
-          ...stepMoves(grid, r, c, side, [...knightJumps, ...camelJumps, ...zebraJumps], false, false, false)
+          ...slideMoves(grid, r, c, side, DIRS_ALL8),
+          ...stepMoves(grid, r, c, side, JUMPS_KNIGHT_CAMEL_ZEBRA, false, false, false)
         ];
       }
       if (type === "Z") {
         return [
-          ...slideMoves(grid, r, c, side, all8),
-          ...stepMoves(grid, r, c, side, knightJumps, false, false, false)
+          ...slideMoves(grid, r, c, side, DIRS_ALL8),
+          ...stepMoves(grid, r, c, side, JUMPS_KNIGHT, false, false, false)
         ];
       }
       if (type === "H") {
         return [
-          ...slideMoves(grid, r, c, side, ortho),
-          ...stepMoves(grid, r, c, side, knightJumps, false, false, false)
+          ...slideMoves(grid, r, c, side, DIRS_ORTHO),
+          ...stepMoves(grid, r, c, side, JUMPS_KNIGHT, false, false, false)
         ];
       }
-      if (type === "Q") return slideMoves(grid, r, c, side, all8);
-      if (type === "R") return slideMoves(grid, r, c, side, ortho);
+      if (type === "Q") return slideMoves(grid, r, c, side, DIRS_ALL8);
+      if (type === "R") return slideMoves(grid, r, c, side, DIRS_ORTHO);
       if (type === "O") return rootMoves(grid, r, c, side);
       if (type === "L") return branchMoves(grid, r, c, side);
-      if (type === "B") return slideMoves(grid, r, c, side, diag);
-      if (type === "N" || type === "F") return stepMoves(grid, r, c, side, knightJumps, false, false, false);
+      if (type === "B") return slideMoves(grid, r, c, side, DIRS_DIAG);
+      if (type === "N" || type === "F") return stepMoves(grid, r, c, side, JUMPS_KNIGHT, false, false, false);
       if (type === "S") {
         return [
-          ...slideMoves(grid, r, c, side, diag),
-          ...stepMoves(grid, r, c, side, knightJumps, false, false, false)
+          ...slideMoves(grid, r, c, side, DIRS_DIAG),
+          ...stepMoves(grid, r, c, side, JUMPS_KNIGHT, false, false, false)
         ];
       }
 
@@ -1677,7 +1702,7 @@
       }
 
       if (type === "T") {
-        const allTreeMoves = stepMoves(grid, r, c, side, all8, true, true, true);
+        const allTreeMoves = stepMoves(grid, r, c, side, DIRS_ALL8, true, true, true);
         if (!isThirdTreeMove(mode, currentTreeMoveCount)) {
           return allTreeMoves;
         }
@@ -1704,23 +1729,14 @@
     }
 
     function isSquareAttackedBy(grid, tr, tc, attackerSide) {
-      const ortho = [[-1, 0], [1, 0], [0, -1], [0, 1]];
-      const diag = [[-1, -1], [-1, 1], [1, -1], [1, 1]];
-      const knightJumps = [
-        [-2, -1], [-2, 1], [-1, -2], [-1, 2],
-        [1, -2], [1, 2], [2, -1], [2, 1]
-      ];
-      const camelJumps = [
-        [-3, -1], [-3, 1], [-1, -3], [-1, 3],
-        [1, -3], [1, 3], [3, -1], [3, 1]
-      ];
-      const zebraJumps = [
-        [-3, -2], [-3, 2], [-2, -3], [-2, 3],
-        [2, -3], [2, 3], [3, -2], [3, 2]
-      ];
+      
+      
+      
+      
+      
       const targetColor = (tr + tc) % 2;
 
-      for (const [dr, dc] of ortho) {
+      for (const [dr, dc] of DIRS_ORTHO) {
         for (let step = 1; step < BOARD_SIZE; step++) {
           const nr = tr + dr * step;
           const nc = tc + dc * step;
@@ -1737,7 +1753,7 @@
         }
       }
 
-      for (const [dr, dc] of diag) {
+      for (const [dr, dc] of DIRS_DIAG) {
         let nr = tr + dr;
         let nc = tc + dc;
         let step = 1;
@@ -1757,7 +1773,7 @@
         }
       }
 
-      for (const [dr, dc] of knightJumps) {
+      for (const [dr, dc] of JUMPS_KNIGHT) {
         const nr = tr + dr;
         const nc = tc + dc;
         if (inBounds(nr, nc)) {
@@ -1772,7 +1788,7 @@
         }
       }
 
-      for (const [dr, dc] of camelJumps) {
+      for (const [dr, dc] of JUMPS_CAMEL) {
         const nr = tr + dr;
         const nc = tc + dc;
         if (inBounds(nr, nc)) {
@@ -1781,7 +1797,7 @@
         }
       }
 
-      for (const [dr, dc] of zebraJumps) {
+      for (const [dr, dc] of JUMPS_ZEBRA) {
         const nr = tr + dr;
         const nc = tc + dc;
         if (inBounds(nr, nc)) {
@@ -2046,6 +2062,11 @@
     }
 
     function stockfishEval(grid, mode = gameMode, currentPly = ply, currentTreeMoveCount = treeMoveCounter) {
+      const cacheKey = `sf:${mode}:${currentPly < 24 ? 1 : 0}:${currentTreeMoveCount % 3}:${positionSignature(grid, "w", 1, { white: true, black: true }, currentTreeMoveCount)}`;
+      return getCachedEval(cacheKey, () => stockfishEvalUncached(grid, mode, currentPly, currentTreeMoveCount));
+    }
+
+    function stockfishEvalUncached(grid, mode = gameMode, currentPly = ply, currentTreeMoveCount = treeMoveCounter) {
       const counts = countPieces(grid);
       if (mode === "trees") {
         if (counts.treeCount >= TREE_WIN_COUNT) return -99999;
@@ -2136,6 +2157,11 @@
     }
 
     function torchEval(grid, mode = gameMode, currentTreeMoveCount = treeMoveCounter) {
+      const cacheKey = `th:${mode}:${currentTreeMoveCount % 3}:${positionSignature(grid, "w", 1, { white: true, black: true }, currentTreeMoveCount)}`;
+      return getCachedEval(cacheKey, () => torchEvalUncached(grid, mode, currentTreeMoveCount));
+    }
+
+    function torchEvalUncached(grid, mode = gameMode, currentTreeMoveCount = treeMoveCounter) {
       const counts = countPieces(grid);
       if (mode === "trees") {
         if (counts.treeCount >= TREE_WIN_COUNT) return -99999;
@@ -2619,7 +2645,7 @@
           }
 
           const sliceStart = performance.now();
-          while (performance.now() - sliceStart < 45 && depth <= targetDepth) {
+          while (performance.now() - sliceStart < 14 && depth <= targetDepth) {
             if (candIdx >= candidates.length) {
               bestMove = roundBestMove;
               bestVal = roundBestVal;
@@ -2913,6 +2939,8 @@
     let movesRemainingInTurn = getMovesPerTurnForSide("white", gameMode, sideFirstTurnCompleted);
     let halfmoveClock = 0;
     let repetitionCounts = new Map();
+        evalCache.clear();
+        moveIdeasCache.clear();
     let pieceMoveCounts = new Map();
     let consecutivePieceStreak = { side: null, sqKey: null, count: 0 };
     let lastMove = null;
