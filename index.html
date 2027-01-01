@@ -500,6 +500,17 @@
       gap: 8px;
     }
 
+    select.mode-select {
+      background: #2a3142;
+      color: var(--text);
+      border: 1px solid #3c465e;
+      border-radius: 8px;
+      padding: 8px 11px;
+      font-weight: 700;
+      font-size: 0.86rem;
+      cursor: pointer;
+    }
+
     button {
       background: var(--accent);
       color: #fff;
@@ -677,7 +688,7 @@
   <header>
     <div>
       <h1>16×16 Chess: Stockfish &amp; Torch Engines</h1>
-      <div id="modeSubtitle" class="subtitle">Twin Trees on <strong>i14 &amp; h14</strong> · Every 3rd Tree move: capture or summon <strong>O/L</strong> · Captures leave a <strong>Flower (F, knight)</strong> · Nuke (<strong>U</strong>) on <strong>a/p</strong> promo · First turn: <strong>3 moves each</strong> · Then: <strong>1 move/turn each</strong>.</div>
+      <div id="modeSubtitle" class="subtitle">Twin Trees on <strong>h16 &amp; i16</strong> · Every 3rd Tree move: capture or summon <strong>O/L</strong> · Captures leave a <strong>Flower (F, knight)</strong> · Nuke (<strong>U</strong>) on <strong>a/p</strong> promo · First turn: <strong>3 moves each</strong> · Then: <strong>1 move/turn each</strong>.</div>
     </div>
   </header>
 
@@ -701,7 +712,12 @@
 
     <aside class="sidebar">
       <div class="controls">
-        <button id="modeToggleBtn" type="button" class="secondary">Mode: Trees (3v3 Open)</button>
+        <select id="modeSelect" class="mode-select" aria-label="Game Mode">
+          <option value="trees">Mode: Trees (3v3 Open)</option>
+          <option value="symmetrical">Mode: Symmetrical (SF vs Torch)</option>
+          <option value="empire_vs_set">Mode: Empire vs Set</option>
+          <option value="set_vs_empire">Mode: Set vs Empire</option>
+        </select>
         <button id="sideToggleBtn" type="button">White: You (Human)</button>
         <button id="playBtn" type="button" class="secondary">Play</button>
         <button id="pauseBtn" type="button" class="secondary">Pause</button>
@@ -796,7 +812,7 @@
     const PIECE_LABELS = {
       K: "King",
       Q: "Queen",
-      U: "Nuke (Queen + Cannon + Zebra, Dangerous)",
+      U: "Nuke (Queen + Cannon + Zebra)",
       Z: "Amazon (Queen + Knight)",
       H: "Chancellor (Rook + Knight)",
       S: "Princess (Bishop + Knight)",
@@ -835,9 +851,6 @@
     ];
     const JUMPS_CAMEL_DIAG = [...JUMPS_CAMEL, ...DIRS_DIAG];
     const JUMPS_KNIGHT_CAMEL_ZEBRA = [...JUMPS_KNIGHT, ...JUMPS_CAMEL, ...JUMPS_ZEBRA];
-    const JUMPS_ALL8_KNIGHT = [...DIRS_ALL8, ...JUMPS_KNIGHT];
-    const JUMPS_ORTHO_KNIGHT = [...DIRS_ORTHO, ...JUMPS_KNIGHT];
-    const JUMPS_DIAG_KNIGHT = [...DIRS_DIAG, ...JUMPS_KNIGHT];
 
     const evalCache = new Map();
     const moveIdeasCache = new Map();
@@ -851,6 +864,13 @@
       return val;
     }
 
+    function isSetVsEmpireMode(mode = gameMode) {
+      return mode === "empire_vs_set" || mode === "set_vs_empire";
+    }
+
+    function isPairedArmyMode(mode = gameMode) {
+      return mode === "symmetrical" || isSetVsEmpireMode(mode);
+    }
 
     let audioCtx = null;
     let soundEnabled = true;
@@ -1282,53 +1302,126 @@
       return mode === "trees" && (currentTreeMoveCount + 1) % 3 === 0;
     }
 
+    // Normal 8-piece chess set placed on files e..l (cols 4..11):
+    // Black set: pawns on e15..l15 (r=1, c=4..11), rooks on e16 & l16 (r=0, c=4 & 11),
+    // knights on f16 & k16 (r=0, c=5 & 10), bishops on g16 & j16 (r=0, c=6 & 9),
+    // queen on h16 (r=0, c=7), king on i16 (r=0, c=8).
+    // White set (mirrored on ranks 1 & 2): pawns on e2..l2 (r=14, c=4..11),
+    // rooks on e1 & l1 (r=15, c=4 & 11), knights on f1 & k1 (r=15, c=5 & 10),
+    // bishops on g1 & j1 (r=15, c=6 & 9), queen on h1 (r=15, c=7), king on i1 (r=15, c=8).
+    function createNormalChessSetSide(side, isWhiteSide) {
+      const backRow = isWhiteSide ? BOARD_SIZE - 1 : 0;
+      const pawnRow = isWhiteSide ? BOARD_SIZE - 2 : 1;
+      const backByCol = {
+        4: "R",
+        5: "N",
+        6: "B",
+        7: "Q",
+        8: "K",
+        9: "B",
+        10: "N",
+        11: "R"
+      };
+      const placed = [];
+      for (let c = 4; c <= 11; c++) {
+        placed.push({ r: backRow, c, piece: { side, type: backByCol[c], hasMoved: false } });
+        placed.push({ r: pawnRow, c, piece: { side, type: "P", hasMoved: false } });
+      }
+      return { placed, backRow, kingCol: 8 };
+    }
+
+    function createEmpireArmySide(side, isWhiteSide, fullLayout16x16, wallCoordsFromWhite) {
+      const placed = [];
+      for (let r = 12; r <= 15; r++) {
+        for (let c = 0; c < BOARD_SIZE; c++) {
+          const code = fullLayout16x16[r][c];
+          if (!code) continue;
+          const targetR = isWhiteSide ? r : BOARD_SIZE - 1 - r;
+          placed.push({ r: targetR, c, piece: { side, type: code, hasMoved: false } });
+        }
+      }
+      for (const [wr, wc] of wallCoordsFromWhite) {
+        const targetR = isWhiteSide ? wr : BOARD_SIZE - 1 - wr;
+        placed.push({ r: targetR, c: wc, piece: { side, type: "M", hasMoved: false } });
+      }
+      return placed;
+    }
+
     function createInitialBoard(mode = "trees") {
       const grid = Array.from({ length: BOARD_SIZE }, () =>
         Array(BOARD_SIZE).fill(null)
       );
 
-      const layout4x16 = [
+      const fullLayout16x16 = [
+        ["R", "N", "B", "Q", "R", "B", "N", "R", "K", "N", "B", "Q", "R", "B", "N", "R"],
+        ["B", "N", "R", "P", "P", "N", "B", "Q", "Q", "B", "N", "P", "P", "R", "N", "B"],
+        ["P", "P", "P", "G", "S", "P", "E", "P", "P", "E", "P", "S", "G", "P", "P", "P"],
+        ["C", "P", "P", "W", "P", "P", "P", "W", "W", "P", "P", "P", "W", "P", "P", "C"],
+        [null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null],
+        [null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null],
+        [null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null],
+        [null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null],
+        [null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null],
+        [null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null],
+        [null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null],
+        [null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null],
         ["C", "P", "P", "W", "P", "P", "P", "W", "W", "P", "P", "P", "W", "P", "P", "C"],
         ["P", "P", "P", "G", "S", "P", "E", "P", "P", "E", "P", "S", "G", "P", "P", "P"],
         ["B", "N", "R", "P", "P", "N", "B", "Q", "Q", "B", "N", "P", "P", "R", "N", "B"],
         ["R", "N", "B", "Q", "R", "B", "N", "R", "K", "N", "B", "Q", "R", "B", "N", "R"]
       ];
+      const whiteWallCoords = [[11, 0], [11, 1], [11, 14], [11, 15]];
 
-      for (let i = 0; i < layout4x16.length; i++) {
-        const boardRow = 12 + i;
+      if (mode === "empire_vs_set") {
+        // White gets the empire board we set up; Black gets the normal chess set on e15..l15 / e16..l16
+        for (const item of createEmpireArmySide("white", true, fullLayout16x16, whiteWallCoords)) {
+          grid[item.r][item.c] = item.piece;
+        }
+        const blackSet = createNormalChessSetSide("black", false);
+        for (const item of blackSet.placed) {
+          grid[item.r][item.c] = item.piece;
+        }
+        return grid;
+      }
+
+      if (mode === "set_vs_empire") {
+        // Other way around: White gets the normal chess set (rooks on e1 & l1), Black gets the empire board
+        const whiteSet = createNormalChessSetSide("white", true);
+        for (const item of whiteSet.placed) {
+          grid[item.r][item.c] = item.piece;
+        }
+        for (const item of createEmpireArmySide("black", false, fullLayout16x16, whiteWallCoords)) {
+          grid[item.r][item.c] = item.piece;
+        }
+        return grid;
+      }
+
+      for (let r = 0; r < BOARD_SIZE; r++) {
         for (let c = 0; c < BOARD_SIZE; c++) {
-          grid[boardRow][c] = { side: "white", type: layout4x16[i][c] };
+          const code = fullLayout16x16[r][c];
+          if (!code) continue;
+          if (r >= 12) {
+            grid[r][c] = { side: "white", type: code, hasMoved: false };
+          } else if (mode === "symmetrical" && r <= 3) {
+            grid[r][c] = { side: "black", type: code, hasMoved: false };
+          }
         }
       }
 
-      grid[11][4] = { side: "white", type: "M" };
-      grid[11][11] = { side: "white", type: "M" };
+      if (mode !== "symmetrical") {
+        grid[0][7] = { side: "black", type: "T", hasMoved: false };
+        grid[0][8] = { side: "black", type: "T", hasMoved: false };
+      }
 
-      // 16 White Walls positioned along the left and right sides (8 left, 8 right)
-      const sideWallCoords = [
-        [10, 0], [10, 1], [11, 0], [11, 1], [12, 0], [12, 1], [13, 0], [13, 1],
-        [10, 14], [10, 15], [11, 14], [11, 15], [12, 14], [12, 15], [13, 14], [13, 15]
-      ];
-      for (const [wr, wc] of sideWallCoords) {
-        grid[wr][wc] = { side: "white", type: "M" };
+      for (const [wr, wc] of whiteWallCoords) {
+        grid[wr][wc] = { side: "white", type: "M", hasMoved: false };
       }
 
       if (mode === "symmetrical") {
-        for (let i = 0; i < layout4x16.length; i++) {
-          const mirrorRow = 3 - i;
-          for (let c = 0; c < BOARD_SIZE; c++) {
-            grid[mirrorRow][c] = { side: "black", type: layout4x16[i][c] };
-          }
+        for (const [wr, wc] of whiteWallCoords) {
+          const br = BOARD_SIZE - 1 - wr;
+          grid[br][wc] = { side: "black", type: "M", hasMoved: false };
         }
-        grid[4][4] = { side: "black", type: "M" };
-        grid[4][11] = { side: "black", type: "M" };
-        for (const [wr, wc] of sideWallCoords) {
-          const mirrorR = BOARD_SIZE - 1 - wr;
-          grid[mirrorR][wc] = { side: "black", type: "M" };
-        }
-      } else {
-        grid[2][8] = { side: "black", type: "T" };
-        grid[2][7] = { side: "black", type: "T" };
       }
 
       return grid;
@@ -1350,7 +1443,9 @@
               leaveFlower: false,
               summonRoot: false,
               summonBranch: false,
-              promoteTo: null
+              promoteTo: null,
+              castleRookFrom: null,
+              castleRookTo: null
             });
           } else {
             const canCapture = allowFriendlyOrWall
@@ -1365,7 +1460,9 @@
                 leaveFlower: false,
                 summonRoot: false,
                 summonBranch: false,
-                promoteTo: null
+                promoteTo: null,
+                castleRookFrom: null,
+                castleRookTo: null
               });
             }
             break;
@@ -1379,7 +1476,6 @@
 
     function rootMoves(grid, r, c, side) {
       const moves = [];
-      
       const startColor = (r + c) % 2;
 
       for (const [dr, dc] of DIRS_ORTHO) {
@@ -1400,7 +1496,9 @@
                 leaveFlower: false,
                 summonRoot: false,
                 summonBranch: false,
-                promoteTo: null
+                promoteTo: null,
+                castleRookFrom: null,
+                castleRookTo: null
               });
             }
           } else {
@@ -1413,7 +1511,9 @@
                 leaveFlower: false,
                 summonRoot: false,
                 summonBranch: false,
-                promoteTo: null
+                promoteTo: null,
+                castleRookFrom: null,
+                castleRookTo: null
               });
             }
             break;
@@ -1425,7 +1525,6 @@
 
     function branchMoves(grid, r, c, side) {
       const moves = [];
-      
       const startColor = (r + c) % 2;
 
       for (const [dr, dc] of DIRS_DIAG) {
@@ -1446,7 +1545,9 @@
                 leaveFlower: false,
                 summonRoot: false,
                 summonBranch: false,
-                promoteTo: null
+                promoteTo: null,
+                castleRookFrom: null,
+                castleRookTo: null
               });
             }
           } else {
@@ -1459,7 +1560,9 @@
                 leaveFlower: false,
                 summonRoot: false,
                 summonBranch: false,
-                promoteTo: null
+                promoteTo: null,
+                castleRookFrom: null,
+                castleRookTo: null
               });
             }
             break;
@@ -1485,7 +1588,9 @@
             leaveFlower: false,
             summonRoot: false,
             summonBranch: false,
-            promoteTo: null
+            promoteTo: null,
+            castleRookFrom: null,
+            castleRookTo: null
           });
           if (allowSummonRoot) {
             moves.push({
@@ -1496,7 +1601,9 @@
               leaveFlower: false,
               summonRoot: true,
               summonBranch: false,
-              promoteTo: null
+              promoteTo: null,
+              castleRookFrom: null,
+              castleRookTo: null
             });
           }
           if (allowSummonBranch) {
@@ -1508,7 +1615,9 @@
               leaveFlower: false,
               summonRoot: false,
               summonBranch: true,
-              promoteTo: null
+              promoteTo: null,
+              castleRookFrom: null,
+              castleRookTo: null
             });
           }
         } else {
@@ -1524,12 +1633,86 @@
               leaveFlower: leaveClone,
               summonRoot: false,
               summonBranch: false,
-              promoteTo: null
+              promoteTo: null,
+              castleRookFrom: null,
+              castleRookTo: null
             });
           }
         }
       }
       return moves;
+    }
+
+    // Castling for the normal chess set:
+    // King starts on i16 (r=0, c=8) for Black or i1 (r=15, c=8) for White.
+    // Kingside rook is on l (c=11): king moves 2 squares right to k (c=10), rook jumps to j (c=9).
+    // Queenside rook is on e (c=4): king moves 2 squares left to g (c=6), rook jumps to h (c=7).
+    function getCastlingMoves(grid, r, c, side, mode = gameMode) {
+      if (!isSetVsEmpireMode(mode)) return [];
+      const king = grid[r]?.[c];
+      if (!king || king.side !== side || king.type !== "K" || king.hasMoved) return [];
+      const expectedRow = side === "white" ? BOARD_SIZE - 1 : 0;
+      if (r !== expectedRow || c !== 8) return [];
+
+      const enemySide = side === "white" ? "black" : "white";
+      if (isSquareAttackedBy(grid, r, c, enemySide)) return [];
+
+      const out = [];
+
+      // Kingside: rook at (r, 11), king lands at (r, 10), rook lands at (r, 9)
+      const ksRook = grid[r]?.[11];
+      if (
+        ksRook &&
+        ksRook.side === side &&
+        ksRook.type === "R" &&
+        !ksRook.hasMoved &&
+        grid[r][9] === null &&
+        grid[r][10] === null &&
+        !isSquareAttackedBy(grid, r, 9, enemySide) &&
+        !isSquareAttackedBy(grid, r, 10, enemySide)
+      ) {
+        out.push({
+          from: [r, c],
+          to: [r, 10],
+          capture: null,
+          leaveClone: false,
+          leaveFlower: false,
+          summonRoot: false,
+          summonBranch: false,
+          promoteTo: null,
+          castleRookFrom: [r, 11],
+          castleRookTo: [r, 9]
+        });
+      }
+
+      // Queenside: rook at (r, 4), king lands at (r, 6), rook lands at (r, 7)
+      const qsRook = grid[r]?.[4];
+      if (
+        qsRook &&
+        qsRook.side === side &&
+        qsRook.type === "R" &&
+        !qsRook.hasMoved &&
+        grid[r][5] === null &&
+        grid[r][6] === null &&
+        grid[r][7] === null &&
+        !isSquareAttackedBy(grid, r, 7, enemySide) &&
+        !isSquareAttackedBy(grid, r, 6, enemySide)
+      ) {
+        out.push({
+          from: [r, c],
+          to: [r, 6],
+          capture: null,
+          leaveClone: false,
+          leaveFlower: false,
+          summonRoot: false,
+          summonBranch: false,
+          promoteTo: null,
+          castleRookFrom: [r, 4],
+          castleRookTo: [r, 7]
+        });
+      }
+
+      return out;
     }
 
     function expandPromotableMoves(baseMove, pieceType, side) {
@@ -1548,13 +1731,6 @@
       if (!piece) return [];
       const { side, type } = piece;
 
-      
-      
-      
-      
-      
-      
-
       if (type === "M") {
         const moves = [];
         for (const [dr, dc] of DIRS_ORTHO) {
@@ -1569,14 +1745,22 @@
               leaveFlower: false,
               summonRoot: false,
               summonBranch: false,
-              promoteTo: null
+              promoteTo: null,
+              castleRookFrom: null,
+              castleRookTo: null
             });
           }
         }
         return moves;
       }
 
-      if (type === "K" || type === "E") return stepMoves(grid, r, c, side, DIRS_ALL8, false, false, false);
+      if (type === "K") {
+        return [
+          ...stepMoves(grid, r, c, side, DIRS_ALL8, false, false, false),
+          ...getCastlingMoves(grid, r, c, side, mode)
+        ];
+      }
+      if (type === "E") return stepMoves(grid, r, c, side, DIRS_ALL8, false, false, false);
       if (type === "A") return stepMoves(grid, r, c, side, JUMPS_CAMEL, false, false, false);
       if (type === "C") return stepMoves(grid, r, c, side, JUMPS_CAMEL_DIAG, false, false, false);
       if (type === "U") {
@@ -1627,7 +1811,9 @@
               leaveFlower: false,
               summonRoot: false,
               summonBranch: false,
-              promoteTo: null
+              promoteTo: null,
+              castleRookFrom: null,
+              castleRookTo: null
             });
             const r2 = r + fwd * 2;
             if (r === startRow && inBounds(r2, c) && !grid[r2][c]) {
@@ -1639,7 +1825,9 @@
                 leaveFlower: false,
                 summonRoot: false,
                 summonBranch: false,
-                promoteTo: null
+                promoteTo: null,
+                castleRookFrom: null,
+                castleRookTo: null
               });
             }
           } else if (vertTarget.side !== side && vertTarget.type !== "M") {
@@ -1651,7 +1839,9 @@
               leaveFlower: false,
               summonRoot: false,
               summonBranch: false,
-              promoteTo: null
+              promoteTo: null,
+              castleRookFrom: null,
+              castleRookTo: null
             });
           }
         }
@@ -1669,7 +1859,9 @@
               leaveFlower: false,
               summonRoot: false,
               summonBranch: false,
-              promoteTo: null
+              promoteTo: null,
+              castleRookFrom: null,
+              castleRookTo: null
             });
           } else if (diagTarget.side !== side && diagTarget.type !== "M") {
             rawMoves.push({
@@ -1680,7 +1872,9 @@
               leaveFlower: false,
               summonRoot: false,
               summonBranch: false,
-              promoteTo: null
+              promoteTo: null,
+              castleRookFrom: null,
+              castleRookTo: null
             });
           }
         }
@@ -1704,7 +1898,9 @@
             leaveFlower: false,
             summonRoot: false,
             summonBranch: false,
-            promoteTo: null
+            promoteTo: null,
+            castleRookFrom: null,
+            castleRookTo: null
           }];
         }
         return [];
@@ -1724,7 +1920,9 @@
             leaveFlower: false,
             summonRoot: false,
             summonBranch: false,
-            promoteTo: null
+            promoteTo: null,
+            castleRookFrom: null,
+            castleRookTo: null
           });
           const r2 = r + fwd * 2;
           if (r === startRow && inBounds(r2, c) && !grid[r2][c]) {
@@ -1736,7 +1934,9 @@
               leaveFlower: false,
               summonRoot: false,
               summonBranch: false,
-              promoteTo: null
+              promoteTo: null,
+              castleRookFrom: null,
+              castleRookTo: null
             });
           }
         }
@@ -1752,7 +1952,9 @@
                 leaveFlower: false,
                 summonRoot: false,
                 summonBranch: false,
-                promoteTo: null
+                promoteTo: null,
+                castleRookFrom: null,
+                castleRookTo: null
               });
             }
           }
@@ -1793,11 +1995,6 @@
     }
 
     function isSquareAttackedBy(grid, tr, tc, attackerSide) {
-      
-      
-      
-      
-      
       const targetColor = (tr + tc) % 2;
 
       for (const [dr, dc] of DIRS_ORTHO) {
@@ -1935,22 +2132,34 @@
       }
 
       if (moving.type === "T" && move.summonRoot) {
-        next[tr][tc] = { side: moving.side, type: "O" };
+        next[tr][tc] = { side: moving.side, type: "O", hasMoved: true };
         return next;
       }
 
       if (moving.type === "T" && move.summonBranch) {
-        next[tr][tc] = { side: moving.side, type: "L" };
+        next[tr][tc] = { side: moving.side, type: "L", hasMoved: true };
         return next;
       }
 
       if (moving.type === "T" && move.leaveFlower) {
-        next[fr][fc] = { side: moving.side, type: "F" };
+        next[fr][fc] = { side: moving.side, type: "F", hasMoved: true };
       } else if (moving.type === "T" && move.leaveClone) {
-        next[fr][fc] = { side: moving.side, type: "T" };
+        next[fr][fc] = { side: moving.side, type: "T", hasMoved: true };
       } else {
         next[fr][fc] = null;
       }
+
+      if (move.castleRookFrom && move.castleRookTo) {
+        const [rfr, rfc] = move.castleRookFrom;
+        const [rtr, rtc] = move.castleRookTo;
+        const rook = next[rfr][rfc];
+        if (rook && rook.type === "R") {
+          next[rfr][rfc] = null;
+          next[rtr][rtc] = { ...rook, hasMoved: true };
+        }
+      }
+
+      moving.hasMoved = true;
 
       if (moving.type === "P" || moving.type === "G") {
         if (move.promoteTo) {
@@ -1986,6 +2195,7 @@
       const mover = grid[fr][fc];
       if (!mover) return 0;
 
+      if (move.castleRookFrom) return 60;
       if (mover.type === "T" && move.summonRoot) return -PIECE_VALUES.O;
       if (mover.type === "T" && move.summonBranch) return -PIECE_VALUES.L;
 
@@ -2167,6 +2377,7 @@
             } else if (p.type === "K") {
               bonus -= Math.abs(c - 7.5) * 4;
               if (r < 13) bonus -= 45;
+              if (isSetVsEmpireMode(mode) && p.hasMoved && (c === 10 || c === 6)) bonus += 85;
             } else if (DEVELOPABLE_HEAVY.has(p.type)) {
               const developed = r < 14 ? 1 : 0;
               const priorityWeight = (p.type === "C" || p.type === "S" || p.type === "H" || p.type === "Z" || p.type === "U") ? 95 : 55;
@@ -2182,7 +2393,7 @@
             score += val + bonus;
           } else {
             let bonus = pst;
-            if (mode === "symmetrical") {
+            if (isPairedArmyMode(mode)) {
               if (p.type === "M") {
                 if (r > 4 && isOpening) bonus -= 45;
               } else if (p.type === "P" || p.type === "G") {
@@ -2198,6 +2409,7 @@
               } else if (p.type === "K") {
                 bonus -= Math.abs(c - 7.5) * 4;
                 if (r > 2) bonus -= 45;
+                if (isSetVsEmpireMode(mode) && p.hasMoved && (c === 10 || c === 6)) bonus += 85;
               } else if (DEVELOPABLE_HEAVY.has(p.type)) {
                 const developed = r > 1 ? 1 : 0;
                 const priorityWeight = (p.type === "C" || p.type === "S" || p.type === "H" || p.type === "Z" || p.type === "U") ? 95 : 55;
@@ -2261,7 +2473,7 @@
           } else {
             matBlack += base;
             centerDiff -= cWeight * (base * 0.08);
-            if (mode === "symmetrical") {
+            if (isPairedArmyMode(mode)) {
               if (p.type !== "W" && p.type !== "M") actBlack += (r - 1) * 5;
             } else {
               if (p.type === "T") {
@@ -2296,7 +2508,7 @@
     }
 
     function getEngineForSide(side, mode = gameMode, currentTreeMoveCount = treeMoveCounter) {
-      if (mode === "symmetrical") {
+      if (isPairedArmyMode(mode)) {
         return side === "white"
           ? { name: "Stockfish-JS", evalFn: g => stockfishEval(g, mode, ply, currentTreeMoveCount), maxDepth: 3, width: 32 }
           : { name: "Torch-JS", evalFn: g => torchEval(g, mode, currentTreeMoveCount), maxDepth: 3, width: 32 };
@@ -2307,7 +2519,7 @@
     }
 
     function moveKey(m) {
-      return `${m.from[0]},${m.from[1]}->${m.to[0]},${m.to[1]}:${m.leaveClone ? 1 : 0}:${m.leaveFlower ? 1 : 0}:${m.summonRoot ? 1 : 0}:${m.summonBranch ? 1 : 0}:${m.promoteTo || ""}`;
+      return `${m.from[0]},${m.from[1]}->${m.to[0]},${m.to[1]}:${m.leaveClone ? 1 : 0}:${m.leaveFlower ? 1 : 0}:${m.summonRoot ? 1 : 0}:${m.summonBranch ? 1 : 0}:${m.promoteTo || ""}:${m.castleRookFrom ? `${m.castleRookFrom[0]},${m.castleRookFrom[1]}` : ""}`;
     }
 
     function orderMoves(grid, moves, side, currentPly = ply, currentTreeMoveCount = treeMoveCounter) {
@@ -2323,6 +2535,7 @@
           const [tr, tc] = m.to;
           const mover = grid[fr][fc];
 
+          if (m.castleRookFrom) prio += 160;
           if (m.promoteTo) prio += (PIECE_VALUES[m.promoteTo] || 500) * 1.25;
           if (m.capture) {
             const seeGain = seeMove(grid, m, currentTreeMoveCount);
@@ -2597,19 +2810,21 @@
         const promoted = m.promoteTo || null;
         const inCheck = isKingInCheck(nextGrid, side === "white" ? "black" : "white");
         const san = formatAlgebraic(grid, m, moverBefore, promoted, inCheck, false);
-        const reason = m.promoteTo
-          ? `Promote -> ${m.promoteTo}`
-          : m.summonRoot
-            ? "Summon Root (O)"
-            : m.summonBranch
-              ? "Summon Branch (L)"
-              : m.leaveFlower
-                ? `Capture ${m.capture.type} -> Flower (F)`
-                : m.leaveClone
-                  ? "Duplicate Tree (guarded)"
-                  : m.capture
-                    ? `Capture ${m.capture.type}`
-                    : `${engine.name} line`;
+        const reason = m.castleRookFrom
+          ? (m.to[1] > m.from[1] ? "Castle kingside (O-O)" : "Castle queenside (O-O-O)")
+          : m.promoteTo
+            ? `Promote -> ${m.promoteTo}`
+            : m.summonRoot
+              ? "Summon Root (O)"
+              : m.summonBranch
+                ? "Summon Branch (L)"
+                : m.leaveFlower
+                  ? `Capture ${m.capture.type} -> Flower (F)`
+                  : m.leaveClone
+                    ? "Duplicate Tree (guarded)"
+                    : m.capture
+                      ? `Capture ${m.capture.type}`
+                      : `${engine.name} line`;
         return { move: m, san, reason, val };
       });
 
@@ -2936,6 +3151,10 @@
       const targetSquare = coordName(tr, tc);
       const isCapture = Boolean(move.capture);
 
+      if (move.castleRookFrom) {
+        const san = tc > fc ? "O-O" : "O-O-O";
+        return isMate ? `${san}#` : inCheck ? `${san}+` : san;
+      }
       if (actorBefore.type === "T" && move.summonRoot) {
         let san = `O@${targetSquare}`;
         return isMate ? `${san}#` : inCheck ? `${san}+` : san;
@@ -3003,8 +3222,8 @@
     let movesRemainingInTurn = getMovesPerTurnForSide("white", gameMode, sideFirstTurnCompleted);
     let halfmoveClock = 0;
     let repetitionCounts = new Map();
-        evalCache.clear();
-        moveIdeasCache.clear();
+    evalCache.clear();
+    moveIdeasCache.clear();
     let pieceMoveCounts = new Map();
     let consecutivePieceStreak = { side: null, sqKey: null, count: 0 };
     let lastMove = null;
@@ -3029,7 +3248,7 @@
     const statusTurnEl = document.getElementById("statusTurn");
     const statusMetaEl = document.getElementById("statusMeta");
     const lastThinkTimeEl = document.getElementById("lastThinkTime");
-    const modeToggleBtnEl = document.getElementById("modeToggleBtn");
+    const modeSelectEl = document.getElementById("modeSelect");
     const modeSubtitleEl = document.getElementById("modeSubtitle");
     const sideToggleBtnEl = document.getElementById("sideToggleBtn");
     const playerBannerEl = document.getElementById("playerBanner");
@@ -3121,12 +3340,23 @@
     }
 
     function updateSideUI() {
-      modeToggleBtnEl.textContent =
-        gameMode === "symmetrical" ? "Mode: Symmetrical (SF vs Torch)" : "Mode: Trees (3v3 Open)";
-      modeSubtitleEl.innerHTML =
-        gameMode === "symmetrical"
-          ? "Symmetrical 1v1 · White: <strong>Stockfish-JS</strong> vs. Black: <strong>Torch-JS</strong> · Nuke (<strong>U</strong>) on <strong>a/p</strong> promo · <strong>1 move/turn</strong> each."
-          : "Twin Trees on <strong>i14 &amp; h14</strong> · Every 3rd Tree move: capture or summon <strong>O/L</strong> · Captures leave a <strong>Flower (F, knight)</strong> · Nuke (<strong>U</strong>) on <strong>a/p</strong> promo · First turn: <strong>3 moves each</strong> · Then: <strong>1 move/turn each</strong>.";
+      if (modeSelectEl.value !== gameMode) {
+        modeSelectEl.value = gameMode;
+      }
+
+      if (gameMode === "symmetrical") {
+        modeSubtitleEl.innerHTML =
+          "Symmetrical 1v1 · White: <strong>Stockfish-JS</strong> vs. Black: <strong>Torch-JS</strong> · Nuke (<strong>U</strong>) on <strong>a/p</strong> promo · <strong>1 move/turn</strong> each.";
+      } else if (gameMode === "empire_vs_set") {
+        modeSubtitleEl.innerHTML =
+          "Empire vs Set · White gets the <strong>Empire</strong> board · Black gets the <strong>Normal Set</strong> (e15..l15 pawns, e16..l16 set, rooks on e16 &amp; l16, castling allowed) · <strong>1 move/turn</strong> each.";
+      } else if (gameMode === "set_vs_empire") {
+        modeSubtitleEl.innerHTML =
+          "Set vs Empire · White gets the <strong>Normal Set</strong> (e2..l2 pawns, e1..l1 set, rooks on e1 &amp; l1, castling allowed) · Black gets the <strong>Empire</strong> board · <strong>1 move/turn</strong> each.";
+      } else {
+        modeSubtitleEl.innerHTML =
+          "Twin Trees on <strong>h16 &amp; i16</strong> · Every 3rd Tree move: capture or summon <strong>O/L</strong> · Captures leave a <strong>Flower (F, knight)</strong> · Nuke (<strong>U</strong>) on <strong>a/p</strong> promo · First turn: <strong>3 moves each</strong> · Then: <strong>1 move/turn each</strong>.";
+      }
 
       if (humanPlaysWhite) {
         sideToggleBtnEl.textContent = "White: You (Human)";
@@ -3148,11 +3378,11 @@
 
       const counts = countPieces(grid);
       if (inCheckSide) {
-        evalSummaryEl.textContent = `${inCheckSide === "white" ? "White" : gameMode === "symmetrical" ? "Black" : "Trees"} in check`;
-      } else if (gameMode === "symmetrical") {
+        evalSummaryEl.textContent = `${inCheckSide === "white" ? "White" : gameMode === "trees" ? "Trees" : "Black"} in check`;
+      } else if (isPairedArmyMode(gameMode)) {
         if (pawns > 2.0) evalSummaryEl.textContent = "White better (SF)";
         else if (pawns < -2.0) evalSummaryEl.textContent = "Black better (Torch)";
-        else evalSummaryEl.textContent = "Balanced (1v1)";
+        else evalSummaryEl.textContent = "Balanced";
       } else {
         const pctSpread = ((counts.treeCount / TOTAL_SQUARES) * 100).toFixed(1);
         if (pawns > 2.5) evalSummaryEl.textContent = `White better (${counts.treeCount}T / ${counts.flowerCount}F)`;
@@ -3380,10 +3610,15 @@
 
       const [fr, fc] = move.from;
       const [tr, tc] = move.to;
+      const skipCoords = new Set([`${fr},${fc}`, `${tr},${tc}`]);
+      if (move.castleRookFrom && move.castleRookTo) {
+        skipCoords.add(`${move.castleRookFrom[0]},${move.castleRookFrom[1]}`);
+        skipCoords.add(`${move.castleRookTo[0]},${move.castleRookTo[1]}`);
+      }
 
       for (let r = 0; r < BOARD_SIZE; r++) {
         for (let c = 0; c < BOARD_SIZE; c++) {
-          if ((r === fr && c === fc) || (r === tr && c === tc)) continue;
+          if (skipCoords.has(`${r},${c}`)) continue;
           const p = board[r][c];
           if (p) pieceLayerEl.appendChild(createToken(p.side, p.type, r, c));
         }
@@ -3391,6 +3626,23 @@
 
       if (move.capture) {
         pieceLayerEl.appendChild(createToken(move.capture.side, move.capture.type, tr, tc, "captured"));
+      }
+
+      if (move.castleRookFrom && move.castleRookTo) {
+        const [rfr, rfc] = move.castleRookFrom;
+        const [rtr, rtc] = move.castleRookTo;
+        const rookPiece = board[rtr][rtc];
+        if (rookPiece) {
+          const rookEl = createToken(rookPiece.side, rookPiece.type, rfr, rfc, "moving");
+          pieceLayerEl.appendChild(rookEl);
+          const rookTarget = squareTranslate(rtr, rtc);
+          requestAnimationFrame(() => {
+            rookEl.style.setProperty("--tx", `${rookTarget.x}px`);
+            rookEl.style.setProperty("--ty", `${rookTarget.y}px`);
+            rookEl.style.transform = `translate(${rookTarget.x}px, ${rookTarget.y}px)`;
+          });
+          setTimeout(() => rookEl.classList.remove("moving"), duration);
+        }
       }
 
       if (move.summonRoot) {
@@ -3480,7 +3732,7 @@
       const counts = countPieces(board);
       const nextTreeNum = treeMoveCounter + 1;
       const treePhaseTag = isThirdTreeMove(gameMode, treeMoveCounter) ? ` · Tree #${nextTreeNum}: Cap or O/L` : ` · Tree #${nextTreeNum}`;
-      if (gameMode === "symmetrical") {
+      if (isPairedArmyMode(gameMode)) {
         statusMetaEl.textContent = `Ply: ${ply} · 50-Move: ${halfmoveClock}/${FIFTY_MOVE_HALFMOVES} · White (SF): ${counts.w} · Black (Torch): ${counts.b}`;
       } else {
         statusMetaEl.textContent = `Ply: ${ply} · 50-Move: ${halfmoveClock}/${FIFTY_MOVE_HALFMOVES} · Trees: ${counts.treeCount} / ${TOTAL_SQUARES} · Flowers: ${counts.flowerCount} · Roots: ${counts.rootCount} · Branches: ${counts.branchCount}${treePhaseTag}`;
@@ -3770,7 +4022,7 @@
       } else {
         const suffix = "...";
         const logPrefix = `${turnNumber}${suffix} `;
-        const sideTag = gameMode === "symmetrical" ? "TH" : "TH-T";
+        const sideTag = isPairedArmyMode(gameMode) ? "TH" : "TH-T";
         const logSuffix = totalInTurn > 1 ? ` (${sideTag} ${moveIndexInTurn}/${totalInTurn})` : ` (${sideTag})`;
         logLineEl = appendLog(`${logPrefix}${san}${rating.symbol}${logSuffix}`);
       }
@@ -3782,8 +4034,8 @@
           logPrefix: `${turnNumber}${actorSide === "white" ? (moveIndexInTurn === 1 ? "." : "..") : "..."} `,
           logSuffix:
             totalInTurn > 1
-              ? ` (${actorSide === "white" ? (humanPlaysWhite ? "H" : "SF") : gameMode === "symmetrical" ? "TH" : "TH-T"} ${moveIndexInTurn}/${totalInTurn})`
-              : ` (${actorSide === "white" ? (humanPlaysWhite ? "H" : "SF") : gameMode === "symmetrical" ? "TH" : "TH-T"})`,
+              ? ` (${actorSide === "white" ? (humanPlaysWhite ? "H" : "SF") : isPairedArmyMode(gameMode) ? "TH" : "TH-T"} ${moveIndexInTurn}/${totalInTurn})`
+              : ` (${actorSide === "white" ? (humanPlaysWhite ? "H" : "SF") : isPairedArmyMode(gameMode) ? "TH" : "TH-T"})`,
           san,
           actorSide,
           actorBefore,
@@ -3918,8 +4170,9 @@
       }
     }
 
-    function toggleGameMode() {
-      gameMode = gameMode === "trees" ? "symmetrical" : "trees";
+    function setGameMode(nextMode) {
+      if (!["trees", "symmetrical", "empire_vs_set", "set_vs_empire"].includes(nextMode)) return;
+      gameMode = nextMode;
       resetGame();
     }
 
@@ -3949,8 +4202,12 @@
       logEl.innerHTML = "";
       if (gameMode === "symmetrical") {
         appendLog("Board reset in Symmetrical 1v1 mode · Stockfish-JS (White) vs. Torch-JS (Black) · 1 move/turn each.");
+      } else if (gameMode === "empire_vs_set") {
+        appendLog("Board reset in Empire vs Set · White gets the Empire board; Black gets the Normal Set (e15..l15 pawns, e16..l16 set, rooks on e16 & l16, castling allowed) · 1 move/turn each.");
+      } else if (gameMode === "set_vs_empire") {
+        appendLog("Board reset in Set vs Empire · White gets the Normal Set (e2..l2 pawns, e1..l1 set, rooks on e1 & l1, castling allowed); Black gets the Empire board · 1 move/turn each.");
       } else {
-        appendLog("Board reset. Twin Trees on i14 & h14 · Every 3rd Tree move: capture or summon O/L · Captures leave a Flower (F, knight) · First turn: 3 moves each · Then: 1 move/turn each.");
+        appendLog("Board reset. Twin Trees on h16 & i16 · Every 3rd Tree move: capture or summon O/L · Captures leave a Flower (F, knight) · First turn: 3 moves each · Then: 1 move/turn each.");
       }
       render();
     }
@@ -3969,7 +4226,7 @@
     });
 
     clearPremovesBtnEl.addEventListener("click", clearPremoves);
-    modeToggleBtnEl.addEventListener("click", toggleGameMode);
+    modeSelectEl.addEventListener("change", e => setGameMode(e.target.value));
     sideToggleBtnEl.addEventListener("click", toggleWhiteSide);
     document.getElementById("playBtn").addEventListener("click", startLoop);
     document.getElementById("pauseBtn").addEventListener("click", stopLoop);
