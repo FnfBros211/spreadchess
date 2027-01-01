@@ -1322,6 +1322,10 @@
         }
         grid[4][4] = { side: "black", type: "M" };
         grid[4][11] = { side: "black", type: "M" };
+        for (const [wr, wc] of sideWallCoords) {
+          const mirrorR = BOARD_SIZE - 1 - wr;
+          grid[mirrorR][wc] = { side: "black", type: "M" };
+        }
       } else {
         grid[2][8] = { side: "black", type: "T" };
         grid[2][7] = { side: "black", type: "T" };
