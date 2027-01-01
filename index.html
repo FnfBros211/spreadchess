@@ -1334,7 +1334,7 @@
       return grid;
     }
 
-    function slideMoves(grid, r, c, side, dirs) {
+    function slideMoves(grid, r, c, side, dirs, allowFriendlyOrWall = false) {
       const moves = [];
       for (const [dr, dc] of dirs) {
         let nr = r + dr;
@@ -1353,7 +1353,10 @@
               promoteTo: null
             });
           } else {
-            if (target.side !== side && target.type !== "M") {
+            const canCapture = allowFriendlyOrWall
+              ? target.type !== "K"
+              : (target.side !== side && target.type !== "M");
+            if (canCapture) {
               moves.push({
                 from: [r, c],
                 to: [nr, nc],
@@ -1466,7 +1469,7 @@
       return moves;
     }
 
-    function stepMoves(grid, r, c, side, deltas, leaveClone = false, allowSummonRoot = false, allowSummonBranch = false) {
+    function stepMoves(grid, r, c, side, deltas, leaveClone = false, allowSummonRoot = false, allowSummonBranch = false, allowFriendlyOrWall = false) {
       const moves = [];
       for (const [dr, dc] of deltas) {
         const nr = r + dr;
@@ -1508,17 +1511,22 @@
               promoteTo: null
             });
           }
-        } else if (target.side !== side && target.type !== "M") {
-          moves.push({
-            from: [r, c],
-            to: [nr, nc],
-            capture: target,
-            leaveClone: false,
-            leaveFlower: leaveClone,
-            summonRoot: false,
-            summonBranch: false,
-            promoteTo: null
-          });
+        } else {
+          const canCapture = allowFriendlyOrWall
+            ? target.type !== "K"
+            : (target.side !== side && target.type !== "M");
+          if (canCapture) {
+            moves.push({
+              from: [r, c],
+              to: [nr, nc],
+              capture: target,
+              leaveClone: false,
+              leaveFlower: leaveClone,
+              summonRoot: false,
+              summonBranch: false,
+              promoteTo: null
+            });
+          }
         }
       }
       return moves;
@@ -1573,8 +1581,8 @@
       if (type === "C") return stepMoves(grid, r, c, side, JUMPS_CAMEL_DIAG, false, false, false);
       if (type === "U") {
         return [
-          ...slideMoves(grid, r, c, side, DIRS_ALL8),
-          ...stepMoves(grid, r, c, side, JUMPS_KNIGHT_CAMEL_ZEBRA, false, false, false)
+          ...slideMoves(grid, r, c, side, DIRS_ALL8, true),
+          ...stepMoves(grid, r, c, side, JUMPS_KNIGHT_CAMEL_ZEBRA, false, false, false, true)
         ];
       }
       if (type === "Z") {
@@ -1922,7 +1930,7 @@
       if (!moving) return next;
 
       const destPiece = next[tr][tc];
-      if (destPiece && destPiece.side === moving.side) {
+      if (destPiece && destPiece.side === moving.side && moving.type !== "U") {
         return next;
       }
 
@@ -3214,10 +3222,13 @@
       if (canQueuePremoveWhite()) {
         const simGrid = getSimulatedBoardWithPremoves();
         if (selectedSquare && selectedLegalMoves.length > 0) {
+          const originMover = simGrid[selectedSquare[0]]?.[selectedSquare[1]];
           const matches = selectedLegalMoves.filter(m => {
             if (m.to[0] !== r || m.to[1] !== c) return false;
             const destCell = simGrid[r][c];
-            return !destCell || destCell.side !== "white";
+            if (!destCell) return true;
+            if (originMover?.type === "U") return destCell.type !== "K";
+            return destCell.side !== "white";
           });
           if (matches.length > 0) {
             const originPiece = simGrid[selectedSquare[0]][selectedSquare[1]];
@@ -3243,7 +3254,9 @@
         if (cell && cell.side === "white") {
           const moves = getPseudoLegalMoves(simGrid, r, c, treeMoveCounter).filter(m => {
             const destCell = simGrid[m.to[0]][m.to[1]];
-            return !destCell || destCell.side !== "white";
+            if (!destCell) return true;
+            if (cell.type === "U") return destCell.type !== "K";
+            return destCell.side !== "white";
           });
           if (moves.length > 0) {
             selectedSquare = [r, c];
@@ -3429,7 +3442,7 @@
         const [tr, tc] = nextPm.move.to;
         const moverNow = board[fr]?.[fc];
         const destNow = board[tr]?.[tc];
-        if (!moverNow || moverNow.side !== "white" || (destNow && destNow.side === "white")) {
+        if (!moverNow || moverNow.side !== "white" || (destNow && destNow.side === "white" && moverNow.type !== "U")) {
           continue;
         }
         const legal = getLegalMoves(board, "white", treeMoveCounter);
